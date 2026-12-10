@@ -122,8 +122,21 @@ struct SessionRecord {
 /// the next start sweeps them (`server::sweep_stale_shells`). A clean stop
 /// ends with zero sessions and the file removed.
 pub struct Registry {
-    pty: PtyService,
+    /// The session engine, behind its OWN mutex — not the registry's: the
+    /// fork/exec a `sessions.create` performs can take hundreds of
+    /// milliseconds (longer under a login storm), and while it ran under
+    /// the ONE registry lock every other daemon op stalled behind it
+    /// (#141, the cold-start open storm: the rest of the boot wave's
+    /// sessions.list/create/subscribe, every status poll, every write
+    /// target). The engine mutex still serializes spawns among themselves;
+    /// everything else answers meanwhile.
+    pty: Arc<Mutex<PtyService>>,
     sessions: HashMap<String, SessionRecord>,
+    /// Session ids whose spawn is currently in flight — create releases
+    /// the registry lock for the fork/exec, and this reservation keeps the
+    /// protocol's idempotency promise: a same-id create racing ours joins
+    /// its result instead of double-spawning.
+    spawning: HashMap<String, ()>,
     pids_path: Option<PathBuf>,
 }
 
@@ -195,8 +208,9 @@ impl Registry {
     /// instance from touching the filesystem at all (unit tests).
     pub fn new(pids_path: Option<PathBuf>) -> Self {
         Registry {
-            pty: PtyService::new(),
+            pty: Arc::new(Mutex::new(PtyService::new())),
             sessions: HashMap::new(),
+            spawning: HashMap::new(),
             pids_path,
         }
     }
@@ -208,8 +222,12 @@ impl Registry {
     fn refresh_pids_file(&self) {
         let Some(path) = &self.pids_path else { return };
         let mut body = String::new();
+        // One brief engine-lock acquisition for the whole pass — a spawn in
+        // flight holds the engine mutex only for its fork/exec; waiting
+        // here is bounded by that, never by the registry lock.
+        let pty = self.pty.lock().expect("daemon pty lock");
         for record in self.sessions.values() {
-            if let Some(pid) = self.pty.child_pid(&record.handle) {
+            if let Some(pid) = pty.child_pid(&record.handle) {
                 body.push_str(&pid.to_string());
                 body.push('\n');
             }
@@ -226,15 +244,24 @@ impl Registry {
     /// the registry back for its end-of-stream bookkeeping. Idempotent by
     /// id (the protocol's create-by-key groundwork): an EXISTING id returns
     /// that session's summary and spawns nothing.
+    ///
+    /// The spawn runs OUTSIDE the registry lock (#141, the cold-start open
+    /// storm): the fork/exec can take hundreds of milliseconds, and while
+    /// it held the ONE global lock, every other daemon op stalled behind it
+    /// — the rest of the boot wave's sessions.list/create/subscribe, every
+    /// status poll, every write target. The flow:
+    ///   1. lock briefly — idempotency check + id reservation (`spawning`);
+    ///   2. fork/exec holding only the ENGINE's own mutex (spawns serialize
+    ///      among themselves; nothing else does);
+    ///   3. lock again — insert the record, start the pump.
+    ///
+    /// A same-id create arriving mid-spawn joins the reservation and waits
+    /// for the record (or, on the spawner's failure, takes over the id).
     pub fn create(registry: &Arc<Mutex<Registry>>, params: CreateParams) -> Result<Value, ErrorObj> {
         if params.id.trim().is_empty() {
             return Err(bad_params(
                 "sessions.create needs a non-empty \"id\" (client-generated UUIDv4)",
             ));
-        }
-        let mut this = registry.lock().expect("registry lock");
-        if let Some(existing) = this.summary(&params.id) {
-            return Ok(existing); // idempotent retry — never a double spawn
         }
         let shell = match params.shell {
             Some(shell) if !shell.trim().is_empty() => shell,
@@ -245,20 +272,52 @@ impl Registry {
             .cwd
             .filter(|p| p.is_dir())
             .unwrap_or_else(home_dir_fallback);
+        let id = params.id.clone();
 
-        let (handle, rx) = this
-            .pty
-            .open(&shell, cwd.clone(), params.cols, params.rows)
-            .map_err(|e| {
-                ErrorObj::new(
-                    codes::IO_ERROR,
-                    format!("could not spawn the session shell: {e}"),
-                    vec![],
-                )
-            })?;
+        // Reserve-or-join: exactly one concurrent same-id create spawns.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            let fresh_reservation = {
+                let mut this = registry.lock().expect("registry lock");
+                if let Some(existing) = this.summary(&id) {
+                    return Ok(existing); // idempotent retry — never a double spawn
+                }
+                this.spawning.insert(id.clone(), ()).is_none()
+            };
+            if fresh_reservation {
+                break;
+            }
+            // Another create is spawning THIS id right now — wait for it to
+            // land (a fork/exec is sub-second; the deadline only catches a
+            // wedged spawner).
+            if std::time::Instant::now() >= deadline {
+                return Err(bad_params(
+                    "another create for this session id is still spawning its shell",
+                ));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
+        // THE SPAWN — the registry lock is NOT held. The engine mutex is the
+        // only thing serializing this against other spawns.
+        let pty = Arc::clone(&registry.lock().expect("registry lock").pty);
+        let spawned = pty
+            .lock()
+            .expect("daemon pty lock")
+            .open(&shell, cwd.clone(), params.cols, params.rows);
+
+        let mut this = registry.lock().expect("registry lock");
+        this.spawning.remove(&id);
+        let (handle, rx) = spawned.map_err(|e| {
+            ErrorObj::new(
+                codes::IO_ERROR,
+                format!("could not spawn the session shell: {e}"),
+                vec![],
+            )
+        })?;
         let shared = SessionShared::new();
         let record = SessionRecord {
-            id: params.id.clone(),
+            id: id.clone(),
             handle,
             shell: shell.clone(),
             cwd: cwd.clone(),
@@ -271,12 +330,12 @@ impl Registry {
             title: params.title.clone().unwrap_or_else(|| shell.clone()),
             shared: Arc::clone(&shared),
         };
-        this.sessions.insert(params.id.clone(), record);
+        this.sessions.insert(id.clone(), record);
 
         // The pump: ring capture from birth + subscriber fan-out + title
         // events + the exit event when the byte channel closes.
         std::thread::spawn({
-            let session_id = params.id.clone();
+            let session_id = id.clone();
             let registry = Arc::clone(registry);
             move || pump_session(session_id, rx, shared, registry)
         });
@@ -284,14 +343,18 @@ impl Registry {
         // The crash-recovery file now names this shell too (#88).
         this.refresh_pids_file();
 
-        Ok(this.summary(&params.id).expect("just inserted"))
+        Ok(this.summary(&id).expect("just inserted"))
     }
 
     /// The pump's end-of-stream callback: reap the child, drop the record,
     /// return the exit code for the exit event.
     fn session_finished(&mut self, id: &str) -> Option<i32> {
         let record = self.sessions.remove(id)?;
-        let code = self.pty.kill_and_reap(&record.handle);
+        let code = self
+            .pty
+            .lock()
+            .expect("daemon pty lock")
+            .kill_and_reap(&record.handle);
         self.refresh_pids_file();
         code
     }
@@ -318,6 +381,8 @@ impl Registry {
             .handle;
         let writer = self
             .pty
+            .lock()
+            .expect("daemon pty lock")
             .writer_for(&handle)
             .map_err(|e| ErrorObj::new(codes::IO_ERROR, format!("write failed: {e}"), vec![]))?;
         Ok((writer, bytes))
@@ -330,6 +395,8 @@ impl Registry {
             .ok_or_else(|| session_not_found(id))?
             .handle;
         self.pty
+            .lock()
+            .expect("daemon pty lock")
             .resize(&handle, cols, rows)
             .map_err(|e| ErrorObj::new(codes::IO_ERROR, format!("resize failed: {e}"), vec![]))
     }
@@ -421,10 +488,14 @@ impl Registry {
             .get(id)
             .ok_or_else(|| session_not_found(id))?;
         let handle = record.handle;
-        let busy = self.pty.is_busy(&handle);
-        let child_pid = self.pty.child_pid(&handle);
-        let foreground_pid = self.pty.foreground_pid(&handle);
-        let exit_code = self.pty.child_exit_code(&handle).ok().flatten();
+        // One brief engine-lock acquisition for all four lookups (they are
+        // fast in-memory reads; a spawn in flight delays this only for its
+        // own fork/exec — never for the registry lock, #141).
+        let mut pty = self.pty.lock().expect("daemon pty lock");
+        let busy = pty.is_busy(&handle);
+        let child_pid = pty.child_pid(&handle);
+        let foreground_pid = pty.foreground_pid(&handle);
+        let exit_code = pty.child_exit_code(&handle).ok().flatten();
         // The RECORDED spawn directory, never a live read: `process_cwd`
         // shells out to `lsof` on macOS, and it used to run HERE — under
         // the registry lock the dispatcher holds — so every `session.write`
@@ -453,7 +524,11 @@ impl Registry {
             .sessions
             .remove(id)
             .ok_or_else(|| session_not_found(id))?;
-        let exit_code = self.pty.kill_and_reap(&record.handle);
+        let exit_code = self
+            .pty
+            .lock()
+            .expect("daemon pty lock")
+            .kill_and_reap(&record.handle);
         self.refresh_pids_file();
         let event = exit_event(&record.id, exit_code);
         record.shared.announce_exit(event);
@@ -610,5 +685,113 @@ fn home_dir_fallback() -> PathBuf {
     match std::env::var_os(var) {
         Some(dir) => PathBuf::from(dir),
         None => std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/")),
+    }
+}
+
+#[cfg(test)]
+mod cold_start_open_storm_tests {
+    use super::*;
+
+    // Issue #141 (the cold-start open storm): a create waiting for its spawn
+    // (here: the test holds the ENGINE's mutex to simulate the slow fork/exec
+    // of a login storm) must stall NOTHING else. Before the fix the spawn ran
+    // under the ONE registry lock, so the rest of the boot wave's
+    // sessions.list / status / subscribe — and with it every panel behind
+    // them — waited for someone else's fork/exec. The test only compiles
+    // against the post-fix shape (the engine behind its own Arc<Mutex<_>>):
+    // holding it from the test is exactly what a concurrent spawn does.
+    //
+    // Assumptions (stated before RED): create_params() builds a minimal
+    // params set; the shell /bin/sh spawns a real PTY (same engine the
+    // sessions_live integration tests drive); "list answers meanwhile" is
+    // bounded by list (a registry map read), not by the spawn.
+    fn create_params(id: &str) -> CreateParams {
+        CreateParams {
+            id: id.to_string(),
+            shell: Some("/bin/sh".to_string()),
+            cwd: None,
+            cols: 80,
+            rows: 24,
+            title: None,
+            workspace_id: None,
+            tab_id: None,
+            panel_id: None,
+        }
+    }
+
+    #[test]
+    fn create_waiting_on_its_spawn_does_not_block_other_ops() {
+        let registry = Arc::new(Mutex::new(Registry::new(None)));
+        // A spawn "in progress": the engine mutex is held by someone else.
+        let engine = Arc::clone(&registry.lock().expect("registry lock").pty);
+        let gate = engine.lock().expect("engine lock");
+
+        let worker = {
+            let registry = Arc::clone(&registry);
+            std::thread::spawn(move || Registry::create(&registry, create_params("in-flight")))
+        };
+
+        // While the create is stuck on the engine, the registry must answer.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut listed = false;
+        while std::time::Instant::now() < deadline {
+            {
+                let this = registry.lock().expect("registry lock");
+                if this.spawning.contains_key("in-flight") {
+                    // The create reached its reservation — it is now waiting
+                    // for the engine. list() (the boot wave's rebind lookup)
+                    // must answer under the same conditions.
+                    let _ = this.list(100);
+                    listed = true;
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(
+            listed,
+            "the create never reached its reservation — the test did not exercise the wait"
+        );
+
+        // Release the engine; the create completes.
+        drop(gate);
+        let summary = worker
+            .join()
+            .expect("create thread")
+            .expect("create after the gate opens");
+        assert_eq!(summary["id"], "in-flight");
+        {
+            let mut this = registry.lock().expect("registry lock");
+            assert_eq!(this.len(), 1);
+            // The reservation is settled either way.
+            assert!(this.spawning.is_empty());
+            this.kill("in-flight").expect("clean up the spawned shell");
+        }
+    }
+
+    // The reservation keeps the protocol's idempotency contract across the
+    // now- unlocked spawn window: two concurrent creates with the SAME id
+    // must yield exactly one session (never a double spawn).
+    #[test]
+    fn concurrent_same_id_creates_spawn_exactly_one_session() {
+        let registry = Arc::new(Mutex::new(Registry::new(None)));
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let registry = Arc::clone(&registry);
+            handles.push(std::thread::spawn(move || {
+                Registry::create(&registry, create_params("same-id"))
+            }));
+        }
+        for handle in handles {
+            handle.join().expect("create thread").expect("create");
+        }
+        let mut this = registry.lock().expect("registry lock");
+        assert_eq!(
+            this.len(),
+            1,
+            "four same-id creates must produce exactly one session"
+        );
+        assert!(this.spawning.is_empty(), "no reservation may leak");
+        this.kill("same-id").expect("clean up the spawned shell");
     }
 }

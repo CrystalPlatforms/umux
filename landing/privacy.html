@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Policy | umux — the terminal workspace manager</title>
+  <meta name="description" content="How umux handles data: a local-first app that keeps your terminals on your device — and exactly what the launch counter, update checks and this site touch.">
+  <link rel="canonical" href="https://umux.pages.dev/privacy.html">
+  <link rel="icon" href="assets/umux-favicon.ico">
+  <!-- Link-preview cards (X, Discord, LinkedIn, Slack) render these. -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="umux">
+  <meta property="og:title" content="umux Privacy Policy">
+  <meta property="og:description" content="Local-first by design: what stays on your device, and the complete list of the few requests umux and its website make.">
+  <meta property="og:url" content="https://umux.pages.dev/privacy.html">
+  <meta property="og:image" content="https://umux.pages.dev/assets/og.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="The umux main window: workspaces sidebar, terminal tab and the umux logo">
+  <meta name="twitter:card" content="summary_large_image">
+  <style>
+    :root {
+      --bg: #0d1117;
+      --surface: #161b22;
+      --border: #2a313c;
+      --text: #e6edf3;
+      --muted: #8a929c;
+      --accent: #34d399;
+      --accent-ink: #06281c;
+    }
+    * { box-sizing: border-box; margin: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap { max-width: 780px; margin: 0 auto; padding: 24px 20px 64px; }
+    a { color: var(--accent); }
+    a:focus-visible, button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 8px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--text);
+      font-weight: 700;
+      font-size: 1.1rem;
+      text-decoration: none;
+    }
+    .brand img { height: 36px; width: auto; }
+    /* Language toggle: two buttons, EN shown by default. Without JS both
+       languages render stacked (html keeps the .no-js default state). */
+    .lang-toggle { display: flex; gap: 6px; }
+    .lang-toggle button {
+      font: inherit;
+      font-size: 0.85rem;
+      padding: 6px 14px;
+      min-height: 36px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .lang-toggle button[aria-pressed="true"] {
+      color: var(--accent-ink);
+      background: var(--accent);
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+    h1 { font-size: 1.7rem; margin: 24px 0 6px; line-height: 1.25; }
+    .meta-line { color: var(--muted); font-size: 0.9rem; margin-bottom: 28px; }
+    h2 { font-size: 1.15rem; margin: 34px 0 10px; }
+    h3 { font-size: 1rem; margin: 22px 0 8px; }
+    p, li { color: var(--text); font-size: 0.97rem; }
+    .muted { color: var(--muted); }
+    ul { padding-left: 22px; display: grid; gap: 6px; margin: 10px 0; }
+    .prose p { margin: 10px 0; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 14px 0 6px;
+      font-size: 0.88rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    th, td {
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th { color: var(--muted); font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    tr:last-child td { border-bottom: none; }
+    td { color: var(--text); }
+    .yes { color: var(--accent); font-weight: 600; }
+    .callout {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      margin: 14px 0;
+    }
+    code {
+      font-family: ui-monospace, Menlo, Consolas, monospace;
+      font-size: 0.85em;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 1px 6px;
+    }
+    footer {
+      margin-top: 48px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    footer a { color: var(--muted); }
+    footer a:hover { color: var(--text); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <a class="brand" href="/" aria-label="umux — back to the home page"><img src="assets/umux-logo.png" alt="umux logo"></a>
+      <div class="lang-toggle" role="group" aria-label="Language">
+        <button type="button" id="btn-en" aria-pressed="true">EN</button>
+        <button type="button" id="btn-pl" aria-pressed="false" lang="pl">PL</button>
+      </div>
+    </div>
+
+    <!-- ==================== ENGLISH ==================== -->
+    <div id="doc-en" lang="en">
+      <h1>Privacy policy</h1>
+      <p class="meta-line">Effective date: 10 December 2026 · Applies to the umux app (Linux, Windows, macOS) and the website umux.pages.dev</p>
+
+      <div class="callout">
+        <p><strong>The short version.</strong> umux is local-first. Your workspaces, your settings and everything your terminals print stay on your device. The app makes exactly two kinds of network requests on its own — an anonymous launch counter and an update check — and this website adds standard hosting logs and cookie-free page statistics. No accounts, no cookies, no advertising, no selling of data.</p>
+      </div>
+
+      <h2>1. Who is responsible</h2>
+      <div class="prose">
+        <p>The publisher of umux and of this website is <strong>Crystal Platforms</strong>, based in Poland (EU). For any privacy question, request or complaint, write to <a href="mailto:crystalstudio200@gmail.com">crystalstudio200@gmail.com</a> — this is the fastest and only official route.</p>
+      </div>
+
+      <h2>2. What the umux app processes</h2>
+      <div class="prose">
+        <p>umux stores your configuration and runs your terminals <strong>on your device</strong>. The table below is the complete list of data categories the app touches and the only network traffic it generates. There is nothing else.</p>
+      </div>
+      <table>
+        <thead><tr><th scope="col">Data</th><th scope="col">Why</th><th scope="col">Where it goes</th><th scope="col">How long</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>Your workspace setup: workspace and group names, tab and panel layout, working folders, SSH targets, chosen shells (local config files)</td>
+            <td>Restoring your setup when the app starts</td>
+            <td class="yes">Nowhere — stored locally only</td>
+            <td>Until you delete it (in the app, via factory reset, or by uninstalling)</td>
+          </tr>
+          <tr>
+            <td>What your terminals print (scrollback, session history for the optional local session keeper)</td>
+            <td>Showing your terminals; restoring sessions</td>
+            <td class="yes">Nowhere — processed on your device only. umux watches the byte stream solely to spot the shells' own "task finished" signals and fire a local desktop notification; content is never sent anywhere</td>
+            <td>Session history lives in memory while the session lives; config files until you delete them</td>
+          </tr>
+          <tr>
+            <td>One anonymous launch count: a single request to CounterAPI when a packaged build starts (development builds send nothing)</td>
+            <td>Knowing roughly how many people run umux — one public number</td>
+            <td>CounterAPI (api.counterapi.dev) — your request reveals your IP address and the launch time; no identifiers of any kind</td>
+            <td>Kept by CounterAPI's own infrastructure; umux stores nothing</td>
+          </tr>
+          <tr>
+            <td>Update check: a request for the latest release metadata, at startup and when you ask; the installer download when you click</td>
+            <td>Telling you a new version exists and delivering it</td>
+            <td>GitHub, Inc. (GitHub Releases, Fastly CDN) — your request reveals your IP address</td>
+            <td>GitHub's standard request logs</td>
+          </tr>
+          <tr>
+            <td>Local service files: owned-shell process ids for crash recovery, window size and position</td>
+            <td>Recovering sessions after a crash; reopening the window as you left it</td>
+            <td class="yes">Nowhere — stored locally only</td>
+            <td>Overwritten or removed automatically</td>
+          </tr>
+          <tr>
+            <td>What you do inside umux: SSH connections and the programs you run</td>
+            <td>That is simply you using the terminal</td>
+            <td>The servers <em>you</em> connect to</td>
+            <td>umux keeps no record of it</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="prose">
+        <p>Just as important is what the app <strong>never</strong> does. It has no accounts and no sign-up, takes no payments, shows no advertising, contains no third-party analytics SDKs, never trains AI models on your data, and reports no crashes. Your terminal content never leaves your device. The two requests above are the complete list — you can verify it yourself: umux is open source (<a href="https://github.com/CrystalPlatforms/umux">github.com/CrystalPlatforms/umux</a>), and the repository is the ground truth for every claim on this page.</p>
+      </div>
+
+      <h2>3. What this website processes</h2>
+      <table>
+        <thead><tr><th scope="col">Data</th><th scope="col">Why</th><th scope="col">Where it goes</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>Standard hosting request data (IP address, user agent, requested page)</td>
+            <td>Serving the site at all</td>
+            <td>Cloudflare (hosting and CDN), under Cloudflare's standard practices</td>
+          </tr>
+          <tr>
+            <td>Page-view statistics: which pages are read, referrer, user agent, screen size — <strong>without cookies</strong> and without browser storage</td>
+            <td>Knowing roughly which sections people read</td>
+            <td>GoatCounter (goatcounter.com), a cookie-free counter hosted in the EU; details in <a href="https://www.goatcounter.com/privacy" rel="noopener">GoatCounter's privacy policy</a></td>
+          </tr>
+          <tr>
+            <td>Badge images: live release, license and download counters</td>
+            <td>Showing current project stats on the home page</td>
+            <td>Your browser fetches the images from shields.io and GitHub, which reveals your IP address to them</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="prose">
+        <p>The website sets <strong>no cookies</strong>, stores nothing in your browser, has no forms, no logins and no advertising. The privacy page you are reading makes no third-party requests at all. Visitors with ad blockers are simply not counted.</p>
+      </div>
+
+      <h2>4. Why we may process this (lawful basis)</h2>
+      <div class="prose">
+        <p>Under the EU GDPR, everything listed above is processed on the basis of our <strong>legitimate interest</strong> (Article 6(1)(f)) in operating a working, current and useful product: keeping your configuration on your device, keeping the software up to date, and counting usage at the coarsest possible level. None of it is used for profiling, advertising or any decision about you. Because the site sets no cookies and the app writes no tracking storage, no consent banner is needed.</p>
+      </div>
+
+      <h2>5. Your rights</h2>
+      <div class="prose">
+        <p>You can ask for access, correction, deletion, restriction, portability, or object to processing — under the EU/EEA GDPR, UK GDPR and similar laws (including CCPA/CPRA rights to know, delete and opt out for California residents; umux does not sell or share personal information as those laws define it).</p>
+        <p>Most answers are simpler than a form: your workspace configuration lives in your own config folder and you can delete it at any time; the app's factory reset removes it from the app itself. For everything else — including anything you believe reached a third party through the requests in section 2 or 3 — write to <a href="mailto:crystalstudio200@gmail.com">crystalstudio200@gmail.com</a>. We answer within one month (GDPR deadline). You also have the right to complain to your local data-protection authority; in Poland that is <a href="https://uodo.gov.pl" rel="noopener">UODO</a>.</p>
+      </div>
+
+      <h2>6. Sharing and international transfers</h2>
+      <div class="prose">
+        <p>We never sell data and never share it for advertising. The only parties that can see request-level data are the providers named above: Cloudflare (hosting), GoatCounter (page statistics, EU-hosted), GitHub and Fastly (releases), and CounterAPI (launch count). Some of them process data outside the EEA (GitHub and Fastly in the US); where required, those transfers rely on the providers' own safeguards such as the EU–US Data Privacy Framework or Standard Contractual Clauses — each provider documents its mechanism in its own policy.</p>
+      </div>
+
+      <h2>7. Children</h2>
+      <div class="prose">
+        <p>umux is a developer tool and is not directed at children. The app profiles no one and the site collects nothing that would identify a visitor, so no data about children is knowingly collected.</p>
+      </div>
+
+      <h2>8. Changes to this policy</h2>
+      <div class="prose">
+        <p>The current version is always at this address. Every previous version stays retrievable in the public repository's history (<a href="https://github.com/CrystalPlatforms/umux/commits/main/landing/privacy.html" rel="noopener">commit history of this file</a>), and a change that matters to you — a new data category, a new provider — will be reflected here before it ships. When behaviour and text ever disagree, tell us at <a href="mailto:crystalstudio200@gmail.com">crystalstudio200@gmail.com</a>; the text must follow the behaviour.</p>
+      </div>
+
+      <h2>9. Contact</h2>
+      <div class="prose">
+        <p>Crystal Platforms · <a href="mailto:crystalstudio200@gmail.com">crystalstudio200@gmail.com</a> · <a href="https://github.com/CrystalPlatforms/umux" rel="noopener">github.com/CrystalPlatforms/umux</a></p>
+      </div>
+    </div>
+
+    <!-- ==================== POLSKI ==================== -->
+    <div id="doc-pl" lang="pl" hidden>
+      <h1>Polityka prywatności</h1>
+      <p class="meta-line">Data wejścia w życie: 10 grudnia 2026 · Dotyczy aplikacji umux (Linux, Windows, macOS) oraz strony umux.pages.dev</p>
+
+      <div class="callout">
+        <p><strong>W skrócie.</strong> umux działa lokalnie. Twoje workspacety, ustawienia i wszystko, co drukują Twoje terminale, zostaje na Twoim urządzeniu. Aplikacja sama z siebie wykonuje dokładnie dwa rodzaje żądań sieciowych — anonimowy licznik uruchomień i sprawdzenie aktualizacji — a ta strona dodaje standardowe logi hostingu i statystyki odwiedzin bez plików cookie. Bez kont, bez cookie, bez reklam, bez handlu danymi.</p>
+      </div>
+
+      <h2>1. Kto jest odpowiedzialny</h2>
+      <div class="prose">
+        <p>Wydawcą umux i tej strony jest <strong>Crystal Platforms</strong> z siedzibą w Polsce (UE). W każdej sprawie dotyczącej prywatności — pytanie, wniosek, skarga — pisz na <a href="mailto:crystalstudio200@gmail.com">crystalstudio200@gmail.com</a>. To najszybsza i jedyna oficjalna trasa kontaktu.</p>
+      </div>
+
+      <h2>2. Co przetwarza aplikacja umux</h2>
+      <div class="prose">
+        <p>umux przechowuje konfigurację i uruchamia Twoje terminale <strong>na Twoim urządzeniu</strong>. Poniższa tabela to pełna lista kategorii danych, których dotyka aplikacja, i jedyny ruch sieciowy, jaki sama generuje. Niczego więcej nie ma.</p>
+      </div>
+      <table>
+        <thead><tr><th scope="col">Dane</th><th scope="col">Po co</th><th scope="col">Dokąd trafiają</th><th scope="col">Jak długo</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>Twój układ pracy: nazwy workspace'ów i grup, układ kart i paneli, foldery robocze, cele SSH, wybrane powłoki (lokalne pliki konfiguracyjne)</td>
+            <td>Przywracanie Twojej konfiguracji przy starcie</td>
+            <td class="yes">Nikam — tylko lokalny dysk</td>
+            <td>Do momentu, gdy je usuniesz (w aplikacji, przez reset fabryczny albo odinstalowanie)</td>
+          </tr>
+          <tr>
+            <td>To, co drukują Twoje terminale (historia ekranu, historia sesji opcjonalnego, lokalnego trzymania sesji)</td>
+            <td>Wyświetlanie terminali; przywracanie sesji</td>
+            <td class="yes">Nikam — przetwarzane wyłącznie na Twoim urządzeniu. umux patrzy w strumień bajtów tylko po to, by wychwycić własne sygnały „zadanie ukończone" powłoki i pokazać lokalne powiadomienie; treści nigdzie nie są wysyłane</td>
+            <td>Historia sesji żyje w pamięci, dopóki sesja żyje; pliki konfiguracyjne — do usunięcia</td>
+          </tr>
+          <tr>
+            <td>Jedno anonimowe zliczenie uruchomienia: pojedyncze żądanie do CounterAPI przy starcie wydanej wersji (wersje deweloperskie nie wysyłają niczego)</td>
+            <td>Orientacyjna wiedza, ile osób używa umux — jedna publiczna liczba</td>
+            <td>CounterAPI (api.counterapi.dev) — żądanie ujawnia Twój adres IP i czas uruchomienia; zero jakichkolwiek identyfikatorów</td>
+            <td>Przechowuje je infrastruktura CounterAPI; umux niczego nie przechowuje</td>
+          </tr>
+          <tr>
+            <td>Sprawdzenie aktualizacji: żądanie metadanych najnowszego wydania — przy starcie i na Twoje żądanie; pobranie instalatora po Twoim kliknięciu</td>
+            <td>Poinformowanie o nowej wersji i jej dostarczenie</td>
+            <td>GitHub, Inc. (GitHub Releases, CDN Fastly) — żądanie ujawnia Twój adres IP</td>
+            <td>Standardowe logi żądań GitHuba</td>
+          </tr>
+          <tr>
+            <td>Lokalne pliki serwisowe: identyfikatory procesów własnych powłok do odbicia po awarii, rozmiar i pozycja okna</td>
+            <td>Odtworzenie sesji po awarii; otwarcie okna tak, jak je zostawiłeś</td>
+            <td class="yes">Nikam — tylko lokalny dysk</td>
+            <td>Nadpisywane lub usuwane automatycznie</td>
+          </tr>
+          <tr>
+            <td>To, co robisz wewnątrz umux: połączenia SSH i uruchamiane programy</td>
+            <td>To po prostu Ty używasz terminala</td>
+            <td>Serwery, <em>do których Ty</em> się łączysz</td>
+            <td>umux tego nie rejestruje</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="prose">
+        <p>Równie ważne jest, czego aplikacja <strong>nigdy</strong> nie robi. Nie ma kont ani rejestracji, nie przyjmuje płatności, nie pokazuje reklam, nie zawiera zewnętrznych SDK analitycznych, nigdy nie trenuje modeli AI na Twoich danych i nie raportuje awarii. Treść Twoich terminali nigdy nie opuszcza Twojego urządzenia. Dwa żądania z tabeli to kompletna lista — możesz to sam zweryfikować: umux jest open source (<a href="https://github.com/CrystalPlatforms/umux" rel="noopener">github.com/CrystalPlatforms/umux</a>), a repozytorium jest źródłem prawdy dla każdego zdania na tej stronie.</p>
+      </div>
+
+      <h2>3. Co przetwarza ta strona</h2>
+      <table>
+        <thead><tr><th scope="col">Dane</th><th scope="col">Po co</th><th scope="col">Dokąd trafiają</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>Standardowe dane żądań hostingu (adres IP, agent użytkownika, żądana strona)</td>
+            <td>Po to, by strona w ogóle działała</td>
+            <td>Cloudflare (hosting i CDN), zgodnie ze standardową praktyką Cloudflare</td>
+          </tr>
+          <tr>
+            <td>Statystyki odwiedzin: które strony są czytane, odsyłacz, agent użytkownika, rozmiar ekranu — <strong>bez plików cookie</strong> i bez pamięci przeglądarki</td>
+            <td>Orientacyjna wiedza, które sekcje ludzie czytają</td>
+            <td>GoatCounter (goatcounter.com) — licznik bez cookie, hostowany w UE; szczegóły w <a href="https://www.goatcounter.com/privacy" rel="noopener">polityce prywatności GoatCounter</a></td>
+          </tr>
+          <tr>
+            <td>Obrazki-odznaki: live liczniki wydań, licencji i pobrań</td>
+            <td>Pokazanie aktualnych statystyk projektu na stronie głównej</td>
+            <td>Twoja przeglądarka pobiera obrazki z shields.io i GitHuba — to ujawnia im Twój adres IP</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="prose">
+        <p>Strona nie ustawia <strong>żadnych plików cookie</strong>, niczego nie zapisuje w Twojej przeglądarce, nie ma formularzy, logowania ani reklam. Strona polityki, którą właśnie czytasz, nie wykonuje żadnych żądań do podmiotów trzecich. Odwiedziny osób z adblockiem po prostu nie są liczone.</p>
+      </div>
+
+      <h2>4. Dlaczego możemy to przetwarzać (podstawa prawna)</h2>
+      <div class="prose">
+        <p>Zgodnie z RODO wszystko wymienione powyżej przetwarzamy na podstawie <strong>prawnie uzasadnionego interesu</strong> (art. 6 ust. 1 lit. f) w prowadzeniu sprawnego, aktualnego i użytecznego produktu: przechowywanie Twojej konfiguracji na Twoim urządzeniu, aktualność oprogramowania i zliczanie użycia na możliwie najgrubszym poziomie. Nic z tego nie służy profilowaniu, reklamie ani jakimkolwiek decyzjom o Tobie. Ponieważ strona nie ustawia cookie, a aplikacja nie zapisuje mechanizmów śledzących, banner zgody nie jest potrzebny.</p>
+      </div>
+
+      <h2>5. Twoje prawa</h2>
+      <div class="prose">
+        <p>Możesz żądać dostępu, sprostowania, usunięcia, ograniczenia przetwarzania, przenoszenia danych albo wnosić sprzeciw — na mocy RODO (UE/EOG), brytyjskiego UK GDPR i podobnych przepisów (w tym praw mieszkańców Kalifornii z CCPA/CPRA: prawo do wiedzy, usunięcia i opt-out; umux nie sprzedaje danych i nie „udostępnia" ich w rozumieniu tych ustaw).</p>
+        <p>Większość odpowiedzi jest prostsza niż formularz: konfiguracja workspace'ów leży w Twoim własnym katalogu konfiguracji i możesz ją usunąć w każdej chwili; reset fabryczny usuwa ją z poziomu aplikacji. W każdej innej sprawie — także gdy uważasz, że coś trafiło do podmiotu trzeciego przez żądania z sekcji 2 lub 3 — napisz na <a href="mailto:crystalstudio200@gmail.com">crystalstudio200@gmail.com</a>. Odpowiadamy w ciągu miesiąca (termin z RODO). Masz też prawo skargi do lokalnego organu ochrony danych; w Polsce to <a href="https://uodo.gov.pl" rel="noopener">UODO</a>.</p>
+      </div>
+
+      <h2>6. Udostępnianie i przekazywanie poza EOG</h2>
+      <div class="prose">
+        <p>Nigdy nie sprzedajemy danych i nie udostępniamy ich w celach reklamowych. Jedyne podmioty, które mogą zobaczyć dane na poziomie żądań, to wymienieni wyżej dostawcy: Cloudflare (hosting), GoatCounter (statystyki, hostowany w UE), GitHub i Fastly (wydania) oraz CounterAPI (licznik uruchomień). Część z nich przetwarza dane poza EOG (GitHub i Fastly w USA); tam, gdzie jest to wymagane, przekazania opierają się na mechanizmach własnych dostawców, takich jak EU–US Data Privacy Framework lub standardowe klauzule umowne — każdy dostawca dokumentuje swój mechanizm we własnej polityce.</p>
+      </div>
+
+      <h2>7. Dzieci</h2>
+      <div class="prose">
+        <p>umux to narzędzie dla programistów i nie jest kierowane do dzieci. Aplikacja nie profiluje nikogo, a strona nie zbiera danych pozwalających zidentyfikować odwiedzającego — dane o dzieciach nie są zbierane świadomie.</p>
+      </div>
+
+      <h2>8. Zmiany tej polityki</h2>
+      <div class="prose">
+        <p>Aktualna wersja zawsze znajduje się pod tym adresem. Każda poprzednia wersja pozostaje dostępna w historii publicznego repozytorium (<a href="https://github.com/CrystalPlatforms/umux/commits/main/landing/privacy.html" rel="noopener">historia zmian tego pliku</a>), a zmiana istotna dla Ciebie — nowa kategoria danych, nowy dostawca — pojawi się tutaj, zanim trafi do wydania. Gdyby zachowanie i tekst kiedykolwiek się rozjechały, powiedz nam o tym na <a href="mailto:crystalstudio200@gmail.com">crystalstudio200@gmail.com</a>; tekst musi nadążać za zachowaniem.</p>
+      </div>
+
+      <h2>9. Kontakt</h2>
+      <div class="prose">
+        <p>Crystal Platforms · <a href="mailto:crystalstudio200@gmail.com">crystalstudio200@gmail.com</a> · <a href="https://github.com/CrystalPlatforms/umux" rel="noopener">github.com/CrystalPlatforms/umux</a></p>
+      </div>
+    </div>
+
+    <footer>
+      <p><a href="/">umux.pages.dev</a> · <a href="https://github.com/CrystalPlatforms/umux" rel="noopener">github.com/CrystalPlatforms/umux</a> · MIT License</p>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      // Language toggle (EN default — the site's language; PL one click away).
+      // Deliberately STATELESS: nothing is stored in the browser — this page
+      // must practice what the policy preaches (zero browser storage).
+      var en = document.getElementById("btn-en");
+      var pl = document.getElementById("btn-pl");
+      var docEn = document.getElementById("doc-en");
+      var docPl = document.getElementById("doc-pl");
+      function show(which) {
+        var english = which === "en";
+        docEn.hidden = !english;
+        docPl.hidden = english;
+        en.setAttribute("aria-pressed", english ? "true" : "false");
+        pl.setAttribute("aria-pressed", english ? "false" : "true");
+        document.documentElement.lang = english ? "en" : "pl";
+      }
+      en.addEventListener("click", function () { show("en"); });
+      pl.addEventListener("click", function () { show("pl"); });
+    })();
+  </script>
+</body>
+</html>

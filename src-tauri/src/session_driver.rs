@@ -909,7 +909,17 @@ enum Backend {
 pub struct RouterDriver {
     local: InProcessDriver,
     /// Present only while Storestation is ON and the connection succeeded.
-    daemon: Mutex<Option<DaemonDriver>>,
+    /// An Arc so `with_daemon` can hand the driver out WITHOUT holding this
+    /// mutex across the call (#141, the cold-start open storm): a daemon
+    /// panel open is three socket round-trips, each bounded by SECONDS
+    /// (connect 3 s, request 10 s), and holding the router's one exclusive
+    /// lock through it serialized EVERY daemon op behind EVERY open — at a
+    /// cold start all panels opened one-after-another, the last one waiting
+    /// for the whole queue (the user saw black panels that "failed to
+    /// load"). The DaemonDriver is itself thread-safe (every method is
+    /// &self over internal mutexes; the client was built "safe from any
+    /// thread"), so the lock only guards the Option slot.
+    daemon: Mutex<Option<Arc<DaemonDriver>>>,
     /// Which backend owns each app-side session id — the routing map is
     /// the authority, so the two drivers' id counters may overlap safely.
     routing: Mutex<HashMap<u32, Backend>>,
@@ -961,7 +971,7 @@ impl RouterDriver {
     /// Install a freshly connected daemon driver as THE daemon face
     /// (shared by the plain lazy connect and the self-heal's retry).
     fn install_daemon(&self, driver: DaemonDriver) -> bool {
-        *self.daemon.lock().expect("router daemon lock") = Some(driver);
+        *self.daemon.lock().expect("router daemon lock") = Some(Arc::new(driver));
         self.record_connect_outcome(Ok(()));
         true
     }
@@ -1057,7 +1067,7 @@ impl RouterDriver {
     pub fn connect_daemon(&self) -> Result<(), String> {
         let outcome = match DaemonDriver::connect() {
             Ok(driver) => {
-                *self.daemon.lock().expect("router daemon lock") = Some(driver);
+                *self.daemon.lock().expect("router daemon lock") = Some(Arc::new(driver));
                 Ok(())
             }
             Err(e) => Err(e),
@@ -1149,16 +1159,22 @@ impl RouterDriver {
     /// Run `f` with the daemon driver, when Storestation is usable. A
     /// known-dead connection counts as absent: opens fall back to
     /// in-process. `None` = no daemon behind this router right now.
+    ///
+    /// The Arc is cloned out and the slot lock RELEASED before `f` runs
+    /// (#141): `f`'s socket calls may each wait seconds, and every other
+    /// daemon op — the other panels' opens at a cold start, every
+    /// keystroke, status poll and cwd lookup — must never queue behind
+    /// them. Concurrent calls share the one connection safely (each
+    /// DaemonDriver method is `&self` over internal mutexes).
     fn with_daemon<R>(
         &self,
-        f: impl FnOnce(&mut DaemonDriver) -> R,
+        f: impl FnOnce(&DaemonDriver) -> R,
     ) -> Option<R> {
-        let mut guard = self.daemon.lock().expect("router daemon lock");
-        let driver = guard.as_mut()?;
+        let driver = Arc::clone(self.daemon.lock().expect("router daemon lock").as_ref()?);
         if driver.is_dead() {
             return None;
         }
-        Some(f(driver))
+        Some(f(&driver))
     }
 
     fn route_of(&self, id: u32) -> Backend {
