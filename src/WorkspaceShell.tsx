@@ -310,6 +310,18 @@ function SeparateIcon({ className }: IconProps) {
   )
 }
 
+function RefreshIcon({ className }: IconProps) {
+  // Circular arrow — start every pane of the tab fresh (#144).
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M21 4v6h-6" />
+      <path d="M3 12a9 9 0 0 1 15.5-6.2L21 8" />
+      <path d="M3 20v-6h6" />
+      <path d="M21 12a9 9 0 0 1-15.5 6.2L3 16" />
+    </svg>
+  )
+}
+
 function ZoomIcon({ className }: IconProps) {
   // Corners pulling apart — expand the pane to fill the tab (#40).
   return (
@@ -464,9 +476,13 @@ type PanelSurfacesProps = {
   // This tab's id (#86, v1.7.0): with the workspace id it locates every
   // panel's daemon session for the relaunch rebind.
   tabId: string
+  // The tab's #144 restart counter: a value change re-keys every surface of
+  // the tab, so each closes its PTY and boots a fresh shell — "restart this
+  // terminal pane(-s) completely" from the tab context menu.
+  restartToken?: number
 }
 
-function PanelSurfaces({ workspaceId, workspaceName, tabId, layout, activePanelId, focused, firstLeafId, panels, zoomedPanelId, onToggleZoom, onResize, onResizeEnd, onClose, onFocusPanel, onPanelActivity, onPanelCompletion, onPanelViewportResize, onPanelUserInput, onPanelOpened, statuses, statusEnabled, shell }: PanelSurfacesProps) {
+function PanelSurfaces({ workspaceId, workspaceName, tabId, layout, activePanelId, focused, firstLeafId, panels, zoomedPanelId, onToggleZoom, onResize, onResizeEnd, onClose, onFocusPanel, onPanelActivity, onPanelCompletion, onPanelViewportResize, onPanelUserInput, onPanelOpened, statuses, statusEnabled, shell, restartToken }: PanelSurfacesProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
 
@@ -566,6 +582,9 @@ function PanelSurfaces({ workspaceId, workspaceName, tabId, layout, activePanelI
               label={`${workspaceName} · ${short}`}
               sshTarget={meta?.sshTarget}
               cwd={meta?.workingDirectory}
+              // #144: the tab's restart counter — a flip tears this surface
+              // down and boots it fresh (old shell closed, new one spawned).
+              restartToken={restartToken}
               // #77: the Settings default shell rides LOCAL panels only —
               // a remote panel's shell is always the server's default.
               shell={meta?.sshTarget !== undefined ? undefined : shell}
@@ -2491,6 +2510,36 @@ export function WorkspaceShell() {
     const index = ws?.tabs?.findIndex((t) => t.id === tabId) ?? -1
     const label = tabMenuLabel(ws, tabId, index)
     requestCloseTab(workspaceId, tabId, label)
+  }
+
+  // Restart terminal (#144): a fresh shell for EVERY pane of the tab. The
+  // mechanism is a per-tab counter — bumping it re-keys the tab's surfaces,
+  // and each surface answers by closing its PTY and booting a brand-new one
+  // (the teardown/reboot contract is TerminalSurface's own). The tab's
+  // structure is untouched; the workspace keeps at least one terminal anyway.
+  const [restartTokens, setRestartTokens] = useState<Record<string, number>>({})
+  const restartTabFromMenu = () => {
+    const { workspaceId, tabId } = menu ?? {}
+    setMenu(null)
+    if (workspaceId == null || tabId == null) return
+    setRestartTokens((prev) => ({ ...prev, [tabId]: (prev[tabId] ?? 0) + 1 }))
+    // A restarted tab starts CLEAN: drop its panels' status machines and the
+    // rendered statuses with them — fresh shells mean fresh agent state, and
+    // a stale needs-input from the killed session must not survive the
+    // restart. (The panel→pty map self-heals: each rebooted surface reports
+    // its new handle through onOpened.)
+    const tab = stateRef.current.workspaces
+      .find((w) => w.id === workspaceId)
+      ?.tabs?.find((t) => t.id === tabId)
+    if (tab != null) {
+      const ids = leafIds(tab.layout)
+      for (const pid of ids) machinesRef.current.delete(pid)
+      setStatuses((prev) => {
+        const next = { ...prev }
+        for (const pid of ids) delete next[pid]
+        return next
+      })
+    }
   }
 
   /// Tab fullscreen (2026-09-08): activate the tab (its workspace's panel is
@@ -4663,6 +4712,7 @@ export function WorkspaceShell() {
                         onPanelOpened={notePanelOpened}
                         statuses={statuses}
                         statusEnabled={settings.agentStatusEnabled}
+                        restartToken={restartTokens[tab.id] ?? 0}
                       />
                     </div>
                   ))}
@@ -5178,6 +5228,19 @@ export function WorkspaceShell() {
                   >
                     <ZoomIcon />
                     Full screen
+                  </button>
+                  <button
+                    className="menu-item"
+                    role="menuitem"
+                    // Restart terminal (#144): every pane of the tab closes its
+                    // shell and boots a brand-new one. Deliberate, so no
+                    // confirmation — the click itself is the decision, the same
+                    // spirit as the TUI's restart.
+                    title="Closes and starts every terminal in this tab fresh"
+                    onClick={restartTabFromMenu}
+                  >
+                    <RefreshIcon />
+                    Restart terminal
                   </button>
                   <div className="menu-separator" />
                   <button

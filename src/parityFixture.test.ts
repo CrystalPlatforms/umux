@@ -91,6 +91,7 @@ const FIXTURE: FixtureRow[] = [
   { area: 'Tabs', action: 'Send text to terminal', command: 'tabs send', op: 'tabs.send' },
   { area: 'Tabs', action: 'Ports tooltip (hover → copy/open)', command: 'tabs ports + open port', op: 'tabs.ports' },
   { area: 'Tabs', action: 'Branch labels (auto)', command: 'tabs branches', op: 'tabs.branches' },
+  { area: 'Tabs', action: 'Restart terminal (menu)', command: 'UI-only exception (plan Appendix) — restarts the panes\' PTYs, nothing to run headless', uiOnly: true },
   // --- Panes ---
   { area: 'Panes', action: 'Split h/v (Ctrl+Shift+H/E, menu)', command: 'panes split --horizontal/--vertical', op: 'panes.split' },
   { area: 'Panes', action: 'Resize (divider DRAG-ONLY)', command: 'panes resize --ratio <n>', op: 'panes.resize' },

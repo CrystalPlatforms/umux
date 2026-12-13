@@ -114,6 +114,9 @@ vi.mock('./TerminalSurface', () => ({
     // The keyboard-ownership flag (HITL): the real surface focuses its xterm
     // when this flips true; the mock echoes it into a data attribute.
     focused?: boolean
+    // The #144 restart token — echoed so tests can see the shell delivers
+    // the token to every surface of the tab.
+    restartToken?: number
     onOpened?: (id: number) => void
     onUserInput?: () => void
   }) => {
@@ -134,6 +137,7 @@ vi.mock('./TerminalSurface', () => ({
         data-cwd={props.cwd ?? ''}
         data-shell={props.shell ?? ''}
         data-focused={props.focused === true ? 'true' : 'false'}
+        data-restart-token={props.restartToken ?? 0}
         // Stand-in for "the user typed in this terminal" (xterm onData).
         onKeyDown={() => userInputRef.current?.()}
       />
@@ -5599,6 +5603,102 @@ describe('Separate in the tab context menu (#121)', () => {
     const item = await screen.findByRole('menuitem', { name: /^separate$/i })
     expect(item).toBeDisabled()
     expect(item.getAttribute('title')).toMatch(/split/i)
+  })
+})
+
+// --- Restart terminal in the tab context menu (#144) -------------------------
+//
+// The issue's ask: a "Restart" action that restarts the tab's terminal
+// pane(-s) COMPLETELY — old shells gone, fresh ones spawned. The shell's
+// part of the contract is the WIRING: the menu entry, and a per-tab token
+// that lands on EVERY surface of the tab (a split restarts all its panes
+// together). The surface's own teardown/reboot contract is unit-tested in
+// TerminalSurface.test.tsx. NOT tested here (HITL, per this file's status
+// glue convention): the reset of the sidebar's agent-status machines.
+// Assumptions encoded:
+//  - the item lives among the tab-scoped actions (before "Close tab");
+//  - the token starts at 0 and increments by one per restart;
+//  - the tab structure itself is untouched (no close, no re-create).
+describe('Restart terminal in the tab context menu (#144)', () => {
+  const seedRestartTabs = () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_settings') return Promise.resolve({})
+      if (cmd === 'load_workspaces')
+        return Promise.resolve({
+          workspaces: [
+            {
+              id: 'ws-1',
+              name: 'alpha',
+              panels: [
+                { id: 'p-1', workingDirectory: '/repo' },
+                { id: 'p-2', workingDirectory: '/srv' },
+              ],
+              tabs: [
+                {
+                  id: 't-1',
+                  name: 'main',
+                  layout: {
+                    kind: 'split',
+                    id: 's-1',
+                    orientation: 'horizontal',
+                    ratio: 0.5,
+                    first: { kind: 'leaf', id: 'p-1' },
+                    second: { kind: 'leaf', id: 'p-2' },
+                  },
+                },
+              ],
+            },
+          ],
+        })
+      return Promise.resolve(undefined)
+    })
+  }
+
+  it('offers Restart on the tab context menu', async () => {
+    seedRestartTabs()
+    render(<WorkspaceShell />)
+    const panel = await screen.findByTestId('panel-ws-1')
+    fireEvent.contextMenu(within(panel).getAllByRole('tab')[0])
+
+    expect(await screen.findByRole('menuitem', { name: /^restart terminal$/i })).toBeEnabled()
+  })
+
+  it('bumps the restart token onto every pane of the tab, keeping the tab intact', async () => {
+    seedRestartTabs()
+    render(<WorkspaceShell />)
+    const panel = await screen.findByTestId('panel-ws-1')
+    const surfaces = () => within(panel).getAllByTestId('terminal-surface')
+    expect(surfaces()).toHaveLength(2) // the split's two panes
+    expect(surfaces().map((s) => s.getAttribute('data-restart-token'))).toEqual(['0', '0'])
+
+    fireEvent.contextMenu(within(panel).getAllByRole('tab')[0])
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^restart terminal$/i }))
+
+    await waitFor(() =>
+      expect(surfaces().map((s) => s.getAttribute('data-restart-token'))).toEqual(['1', '1']),
+    )
+    // The restart is not a close: the tab (and its split) still exists.
+    expect(within(panel).getAllByRole('tab')).toHaveLength(1)
+    expect(surfaces()).toHaveLength(2)
+  })
+
+  it('restarts again on a second invocation (a running counter, not a flag)', async () => {
+    seedRestartTabs()
+    render(<WorkspaceShell />)
+    const panel = await screen.findByTestId('panel-ws-1')
+    const surfaces = () => within(panel).getAllByTestId('terminal-surface')
+
+    fireEvent.contextMenu(within(panel).getAllByRole('tab')[0])
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^restart terminal$/i }))
+    await waitFor(() =>
+      expect(surfaces().map((s) => s.getAttribute('data-restart-token'))).toEqual(['1', '1']),
+    )
+
+    fireEvent.contextMenu(within(panel).getAllByRole('tab')[0])
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^restart terminal$/i }))
+    await waitFor(() =>
+      expect(surfaces().map((s) => s.getAttribute('data-restart-token'))).toEqual(['2', '2']),
+    )
   })
 })
 
