@@ -57,6 +57,21 @@ pub fn chunk_line(id: u32, total: u64, bytes: usize, first: &[u8]) -> String {
 /// spaces (≈0 non-whitespace); a painted TUI carries hundreds/thousands of
 /// visible characters — the pair answers "did it paint?" without storing any
 /// content.
+///
+/// The render block (#143, the crooked-grid hunt) carries the layer BELOW the
+/// numbers: the cell size the renderer measured (`cell`), the device pixel
+/// ratio it measured under (`dpr`) and which renderer is active (`rend`).
+/// With `term` and `box` on the same line, every geometry layer is on one
+/// row and a mismatch names its layer. Missing values print as `?` — older
+/// frontends report without the block's data.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct PaintRender<'a> {
+    pub cell_w: Option<f32>,
+    pub cell_h: Option<f32>,
+    pub dpr: Option<f32>,
+    pub renderer: Option<&'a str>,
+}
+
 pub fn paint_line(
     id: u32,
     chars: usize,
@@ -67,9 +82,17 @@ pub fn paint_line(
     box_h: u32,
     fit_ran: u32,
     fit_skipped: u32,
+    render: PaintRender<'_>,
 ) -> String {
+    let fmt2 = |v: Option<f32>| -> String {
+        v.map(|n| format!("{n:.2}")).unwrap_or_else(|| "?".into())
+    };
+    let cell_w = fmt2(render.cell_w);
+    let cell_h = fmt2(render.cell_h);
+    let dpr = fmt2(render.dpr);
+    let renderer = render.renderer.unwrap_or("?");
     format!(
-        "[paint] id={id} dom_chars={chars} dom_visible={visible} term={cols}x{rows} box={box_w}x{box_h} fit={fit_ran}+{fit_skipped}"
+        "[paint] id={id} dom_chars={chars} dom_visible={visible} term={cols}x{rows} box={box_w}x{box_h} fit={fit_ran}+{fit_skipped} cell={cell_w}x{cell_h} dpr={dpr} rend={renderer}"
     )
 }
 
@@ -144,16 +167,31 @@ mod tests {
         assert_eq!(input_line(7, 3), "[input] id=7 bytes=3");
     }
 
-    // T3 (paint line): the id, total chars, and non-whitespace chars.
+    // T3 (paint line): the id, total chars, non-whitespace chars — and the
+    // render layer (#143): measured cell, dpr, renderer. Missing values `?`.
     #[test]
     fn paint_line_reports_dom_char_count() {
         assert_eq!(
-            paint_line(7, 0, 0, 80, 24, 800, 400, 1, 3),
-            "[paint] id=7 dom_chars=0 dom_visible=0 term=80x24 box=800x400 fit=1+3"
+            paint_line(7, 0, 0, 80, 24, 800, 400, 1, 3, PaintRender::default()),
+            "[paint] id=7 dom_chars=0 dom_visible=0 term=80x24 box=800x400 fit=1+3 cell=?x? dpr=? rend=?"
         );
         assert_eq!(
-            paint_line(3, 4_512, 612, 120, 30, 960, 480, 2, 0),
-            "[paint] id=3 dom_chars=4512 dom_visible=612 term=120x30 box=960x480 fit=2+0"
+            paint_line(3, 4_512, 612, 120, 30, 960, 480, 2, 0, PaintRender::default()),
+            "[paint] id=3 dom_chars=4512 dom_visible=612 term=120x30 box=960x480 fit=2+0 cell=?x? dpr=? rend=?"
+        );
+    }
+
+    #[test]
+    fn paint_line_carries_the_render_layer() {
+        let render = PaintRender {
+            cell_w: Some(7.28),
+            cell_h: Some(17.71),
+            dpr: Some(1.25),
+            renderer: Some("webgl"),
+        };
+        assert_eq!(
+            paint_line(0, 267, 232, 178, 42, 1296, 744, 1, 3, render),
+            "[paint] id=0 dom_chars=267 dom_visible=232 term=178x42 box=1296x744 fit=1+3 cell=7.28x17.71 dpr=1.25 rend=webgl"
         );
     }
 

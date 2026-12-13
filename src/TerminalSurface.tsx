@@ -23,19 +23,22 @@ import { listen } from '@tauri-apps/api/event'
 import '@xterm/xterm/css/xterm.css'
 import { clipboardAction } from './clipboardShortcut'
 import { WriteBatcher } from './WriteBatcher'
-import { canUseWebglRenderer } from './gpuRenderer'
+import { canUseWebglRenderer, rendererKind, terminalFontFamily } from './gpuRenderer'
+import { windowsPtyOption } from './windowsPty'
+import { stableFit } from './stableFit'
 
 // Lazy terminal engine (quickupdate 2026-11-18, the boot-speed HITL): the
 // app shell must paint before the terminal library parses. xterm.js + the
-// fit/webgl addons are the heaviest modules umux ships; loading them on the
+// webgl addon are the heaviest modules umux ships; loading them on the
 // FIRST panel mount — a microtask after the first paint — moves hundreds of
 // milliseconds of parse work OFF the critical path of opening the window.
 // The CSS stays static (tiny, and the terminal area is styled from the first
 // frame). Subsequent mounts hit the module cache: no second load, ever.
+// (addon-fit left the engine load in #143: the fit it computed flapped the
+// column count on fractional-DPR Windows — see stableFit.)
 function loadTerminalEngine() {
   return Promise.all([
     import('@xterm/xterm'),
-    import('@xterm/addon-fit'),
     import('@xterm/addon-webgl'),
   ] as const)
 }
@@ -50,13 +53,10 @@ function base64ToBytes(b64: string): Uint8Array {
   return bytes
 }
 
-// Terminal font — each platform's native terminal mono, not the webview's
-// generic-monospace default (macOS report 2026-09-07: WKWebView resolves bare
-// `monospace` to Courier, nothing like Terminal.app's SF Mono, so panels
-// looked wrong next to the native terminal). Resolution: `ui-monospace` is
-// SF Mono in WKWebView (macOS); Windows has no ui-monospace/Menlo and lands
-// on Consolas; Linux falls through to DejaVu Sans Mono via `monospace`.
-const TERMINAL_FONT = "ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace"
+// Terminal font — per-platform, decided in gpuRenderer.ts (terminalFontFamily):
+// macOS keeps `ui-monospace` (SF Mono in WKWebView, the 2026-09-07 report);
+// Windows pins real families (`ui-monospace` resolution drifted to Cascadia
+// Mono and the mis-measured cell width squished the whole grid — #143).
 
 export function TerminalSurface({
   label,
@@ -65,6 +65,7 @@ export function TerminalSurface({
   shell,
   focused,
   context,
+  restartToken,
   onActivity,
   onCompletion,
   onViewportResize,
@@ -98,6 +99,12 @@ export function TerminalSurface({
   // session. Absent = the backend treats the panel as unregistered (always
   // Optional; older callers unchanged).
   context?: { workspaceId: string; tabId: string; panelId: string }
+  // Complete restart (#144): the tab context menu bumps this token, and the
+  // mount effect below re-runs — full teardown (PTY closed, xterm disposed)
+  // followed by a fresh boot (new shell, fresh PTY). Any value change works;
+  // a running counter per tab is what the shell sends. Absent = the effect
+  // runs once per mount, as it always has.
+  restartToken?: number
   // Reports the backend PTY/SSH id assigned to this surface (v0.2 Phase 4
   // / #28): this component owns the panelId↔ptyId mapping, and the close-
   // confirmation check needs it ("is a live process running in THIS panel?").
@@ -141,20 +148,37 @@ export function TerminalSurface({
     let teardown: (() => void) | null = null
 
     const boot = async () => {
-      const [{ Terminal }, { FitAddon }, { WebglAddon }] = await loadTerminalEngine()
+      const [{ Terminal }, { WebglAddon }] = await loadTerminalEngine()
       if (cancelled) return
 
+      // The transport decides the command/event family (see the open section
+      // below), but ALSO the terminal options: only a LOCAL panel's bytes come
+      // out of ConPTY, so only a local panel may declare it (#143).
+      const isRemote = sshTarget !== undefined
+
+      // #143 ("term bug 2"): declare the ConPTY host for local panels on
+      // Windows. Without the declaration xterm interprets ConPTY's stream with
+      // Unix pty semantics and TUI redraws land on wrapped/shifted rows — the
+      // crooked, overprinted screens of the bug report. The declaration is a
+      // static per-platform fact (portable-pty always hosts ConPTY on Windows)
+      // and takes the LEGACY branch — see windowsPty.ts for the bisection that
+      // settled it. Remote panels are excluded: the server's pty is an
+      // ordinary Unix one, and claiming ConPTY for it would corrupt a
+      // perfectly ordinary stream.
+      const windowsPty = isRemote
+        ? undefined
+        : windowsPtyOption(navigator.userAgent)
+
       const term = new Terminal({
-        fontFamily: TERMINAL_FONT,
+        fontFamily: terminalFontFamily(navigator.userAgent),
         fontSize: 14,
         // Bounded scrollback (Phase 20 / #21, AC2): cap retained lines so a long
         // heavy-output session can't grow memory without limit. xterm's default
         // is 1000; we set it explicitly so the cap is intentional, not accidental.
         scrollback: 1000,
+        ...(windowsPty != null ? { windowsPty } : {}),
       })
       termRef.current = term
-      const fit = new FitAddon()
-      term.loadAddon(fit)
       term.open(container)
 
       // GPU renderer (perf audit 2026-09-05): xterm's default DOM renderer
@@ -240,12 +264,19 @@ export function TerminalSurface({
       })
 
       // Fit only when the container actually has size. A hidden workspace is
-      // display:none, so the container reports 0×0 — and the installed
-      // addon-fit CLAMPS that to a degenerate 2×1 terminal (Math.max guards in
-      // proposeDimensions), which SIGWINCHes the shell into a frozen TUI: a
-      // Claude Code agent in a background workspace literally stopped running
-      // until its workspace was revealed again (HITL round 6). Skipping the fit
-      // keeps the last real geometry; the reveal's ResizeObserver pass re-fits.
+      // display:none, so the container reports 0×0 — fitting there would
+      // SIGWINCH the shell into a degenerate grid and a reveal re-fits via
+      // the ResizeObserver anyway (HITL round 6, the frozen-agent fix).
+      //
+      // #143: the fit itself is stableFit (whole-device-pixel quantization),
+      // NOT addon-fit. The addon divided css px by css px, and the browser's
+      // measured cell width drifts sub-pixel between reads at a fractional
+      // DPR — floor() turned that noise into whole-column flaps (178↔180),
+      // every flap a resize, the boot storm of them permanently desyncing
+      // Ink-based CLIs (Claude Code drew crooked from then on). Quantized to
+      // device pixels, the whole drift band rounds to one cell value: one box
+      // yields one grid, the flap cannot exist. term.resize fires only on an
+      // actual change, so repeated observers cost nothing.
       let fitRan = 0
       let fitSkipped = 0
       const fitIfVisible = () => {
@@ -253,8 +284,30 @@ export function TerminalSurface({
           fitSkipped++
           return
         }
+        const core = (
+          term as unknown as {
+            _core?: {
+              _renderService?: {
+                dimensions?: { css?: { cell?: { width?: number; height?: number } } }
+              }
+            }
+          }
+        )._core
+        const cell = core?._renderService?.dimensions?.css?.cell
+        if (cell == null || cell.width == null || cell.height == null) return
+        const rect = container.getBoundingClientRect()
+        const next = stableFit(
+          rect.width,
+          rect.height,
+          cell.width,
+          cell.height,
+          window.devicePixelRatio || 1,
+        )
+        if (next == null) return
         fitRan++
-        fit.fit()
+        if (next.cols !== term.cols || next.rows !== term.rows) {
+          term.resize(next.cols, next.rows)
+        }
       }
 
       fitIfVisible()
@@ -265,11 +318,75 @@ export function TerminalSurface({
       const pending: Array<{ id: number; data: string }> = []
       let disposed = false
 
+      // --- Resize sends that cannot silently fail (#143) -----------------------
+      //
+      // The bug report's numbers: the child believed 174x40 while xterm held
+      // 160x38. The open round-trip takes seconds (daemon), a fit that runs
+      // during it has no onResize handler yet, and the repair resize after
+      // the open used `void invoke` — a dropped request (a cold-start daemon
+      // hiccup) stayed swallowed FOREVER, leaving the shell at a stale size.
+      // So: every send tracks the geometry it carried, failures reset the
+      // tracking loudly, and the 4 s paint tick below re-sends whenever the
+      // tracked geometry disagrees with xterm's current one — the shell and
+      // the renderer converge no matter which moment dropped the message.
+      // Sends are also DEBOUNCED (trailing 50 ms): a fit flap or a window
+      // drag must reach the shell as ONE resize, not a burst — a burst of
+      // near-identical resizes is what permanently desyncs Ink-based CLIs'
+      // cursor bookkeeping (the Claude Code half of the crooked screens).
+      let lastResized: { cols: number; rows: number } | null = null
+      let resizeTimer = 0
+      let pendingResize: { cols: number; rows: number } | null = null
+      const sendResize = (cols: number, rows: number) => {
+        if (panelId == null) return
+        pendingResize = { cols, rows }
+        window.clearTimeout(resizeTimer)
+        resizeTimer = window.setTimeout(() => {
+          const dims = pendingResize
+          pendingResize = null
+          if (dims == null || panelId == null) return
+          lastResized = dims
+          void invoke(resizeCmd, { id: panelId, cols: dims.cols, rows: dims.rows })
+            .then(() => {
+              // #143: ConPTY's post-resize repaint re-emits OLD-width lines,
+              // the terminal wraps them inside the new grid, and the wrap
+              // remainder shifts every row by it — Ink-based CLIs (Claude
+              // Code) lose their cursor anchor and draw displaced FOREVER,
+              // even though they re-layout at the correct width (proven in
+              // the captured byte stream). The user's remedy for a garbled
+              // pane is Ctrl+L — the app clears and redraws its UI from a
+              // fresh anchor. Automate it: Windows local panels only, and
+              // only when the foreground process is Node/Ink (Claude Code);
+              // PowerShell re-reads the console size every frame and must
+              // not receive stray keystrokes.
+              if (windowsPty == null) return
+              return invoke<Array<{ panelId?: string; process?: string | null }>>(
+                'panel_processes',
+                { panels: [{ panelId: context?.panelId, ptyId: panelId }] },
+              )
+                .then((answers) => {
+                  const mine = answers.find(
+                    (a) => a.panelId === context?.panelId,
+                  )
+                  const proc = (mine?.process ?? '').toLowerCase()
+                  if (proc.includes('node') || proc.includes('claude')) {
+                    void invoke(writeCmd, { id: panelId, data: '\x0c' })
+                  }
+                })
+                .catch(() => {})
+            })
+            .catch((e) => {
+              lastResized = null // disagree again: the next tick re-sends
+              console.error('pty_resize failed — retrying on the next tick:', e)
+            })
+        }, 50)
+      }
+
       // Pick the command/event family from the transport. A remote panel (sshTarget
       // set) uses the ssh_* family + ssh_output event; otherwise the local pty_*
       // family. The two id spaces are disjoint, which is why remote panels need
-      // their own event channel (see lib.rs ssh_open).
-      const isRemote = sshTarget !== undefined
+      // their own event channel (see lib.rs ssh_open). (`isRemote` itself lives
+      // above the Terminal construction — it also gates the #143 windowsPty
+      // declaration.)
       const openCmd = isRemote ? 'ssh_open' : 'pty_open'
       const outputEvent = isRemote ? 'ssh_output' : 'pty_output'
       const writeCmd = isRemote ? 'ssh_write' : 'pty_write'
@@ -312,8 +429,15 @@ export function TerminalSurface({
       // grid is all spaces; a painted TUI carries hundreds of visible chars).
       // Numbers only — never content. The backend logs it only while its debug
       // flag file exists, so a normal install pays one tiny no-op invoke.
+      // The same tick doubles as the resize reconciler (#143, see sendResize).
       const paintTimer = window.setInterval(() => {
         if (panelId == null) return
+        if (
+          pendingResize == null &&
+          (lastResized == null || lastResized.cols !== term.cols || lastResized.rows !== term.rows)
+        ) {
+          sendResize(term.cols, term.rows)
+        }
         const text = container.textContent ?? ''
         let visible = 0
         for (const c of text) if (!/\s/.test(c)) visible++
@@ -322,6 +446,20 @@ export function TerminalSurface({
         // means the visible layer never laid out, and cols/rows/box tell us
         // which side (fit vs container) skipped it. rows = the DOM renderer's
         // row count; fit counters answer whether the reveal fit fired at all.
+        // #143 adds the render LAYER: the cell the renderer actually uses
+        // (private service — the same source FitAddon reads), the DPR it
+        // measured under, and the active renderer, so a crooked grid names
+        // its layer from one log line.
+        const core = (
+          term as unknown as {
+            _core?: {
+              _renderService?: {
+                dimensions?: { css?: { cell?: { width?: number; height?: number } } }
+              }
+            }
+          }
+        )._core
+        const cell = core?._renderService?.dimensions?.css?.cell
         void invoke('pty_debug_paint', {
           id: panelId,
           chars: text.length,
@@ -332,6 +470,10 @@ export function TerminalSurface({
           boxH: container.offsetHeight,
           fitRan,
           fitSkipped,
+          cellW: cell?.width,
+          cellH: cell?.height,
+          dpr: window.devicePixelRatio,
+          renderer: rendererKind(navigator.userAgent),
         }).catch(() => {})
       }, 4000)
 
@@ -439,7 +581,7 @@ export function TerminalSurface({
         // does in response is mechanical, not agent activity.
         term.onResize(({ cols, rows }) => {
           onViewportResize?.()
-          void invoke(resizeCmd, { id: panelId, cols, rows })
+          sendResize(cols, rows)
         })
 
         // Re-fit now that resize reporting is live, then force one explicit
@@ -450,9 +592,10 @@ export function TerminalSurface({
         // (Windows/ConPTY showed it as lines cut off at the right edge, output
         // overwriting mid-screen, and `clear` clearing only part of the view).
         // The explicit call closes that race: after open, shell and renderer
-        // agree, whatever happened while the open was in flight.
+        // agree, whatever happened while the open was in flight — and if THIS
+        // send drops, the paint-tick reconciler re-sends (see sendResize).
         fitIfVisible()
-        void invoke(resizeCmd, { id: panelId, cols: term.cols, rows: term.rows })
+        sendResize(term.cols, term.rows)
       }).catch((e: unknown) => {
         // Synchronous failure (bad target, empty host/user, spawn error): the
         // backend rejects ssh_open with a friendly message. Catch it so the panel
@@ -478,6 +621,8 @@ export function TerminalSurface({
         disposed = true
         cancelAnimationFrame(rafId)
         window.clearInterval(paintTimer)
+        window.clearTimeout(resizeTimer)
+        pendingResize = null
         // Flush any output still buffered from the last frame so closing a panel
         // never silently drops bytes.
         const remaining = batcher.flush()
@@ -500,7 +645,10 @@ export function TerminalSurface({
       cancelled = true
       teardown?.()
     }
-  }, [])
+    // The deps carry the #144 restart token: a flip tears the panel down and
+    // boots it fresh (the cleanup above closes the old PTY; the body opens a
+    // new one) — "restart this terminal completely" without remount tricks.
+  }, [restartToken])
 
   // Keyboard handoff (HITL): every flip of `focused` to true pulls focus
   // into this terminal, so switching workspace or tab makes it typable
@@ -531,7 +679,7 @@ export function TerminalSurface({
             boxSizing: 'border-box',
             background: 'rgba(0,0,0,0.9)',
             color: '#ff6b6b',
-            fontFamily: TERMINAL_FONT,
+            fontFamily: terminalFontFamily(navigator.userAgent),
             fontSize: 14,
             overflow: 'auto',
             whiteSpace: 'pre-wrap',

@@ -280,12 +280,25 @@ fn pty_debug_paint(
     box_h: u32,
     fit_ran: u32,
     fit_skipped: u32,
+    // #143 render-layer telemetry: the cell size the renderer measured, the
+    // device pixel ratio it measured under, and the active renderer. All
+    // optional — older frontends omit them and the line prints `?`.
+    cell_w: Option<f32>,
+    cell_h: Option<f32>,
+    dpr: Option<f32>,
+    renderer: Option<String>,
 ) -> Result<(), String> {
     let dir = config_dir();
     if pty_debug::enabled(&dir) {
+        let render = pty_debug::PaintRender {
+            cell_w,
+            cell_h,
+            dpr,
+            renderer: renderer.as_deref(),
+        };
         pty_debug::append(
             &dir,
-            &pty_debug::paint_line(id, chars, visible, cols, rows, box_w, box_h, fit_ran, fit_skipped),
+            &pty_debug::paint_line(id, chars, visible, cols, rows, box_w, box_h, fit_ran, fit_skipped, render),
             pty_debug::max_log_bytes(),
         );
     }

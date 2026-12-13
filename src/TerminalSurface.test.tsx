@@ -3,7 +3,7 @@
 // Tests behavior through the component's public interface (mount + effects).
 // Mocks ONLY system boundaries:
 //   - @tauri-apps/api (core invoke, event listen)  — the Tauri runtime
-//   - @xterm/xterm + @xterm/addon-fit              — the terminal renderer
+//   - @xterm/xterm                                — the terminal renderer
 // The component's own wiring logic (open → write → resize → close) is what's
 // exercised; xterm and Tauri are never the thing under test here.
 //
@@ -14,7 +14,7 @@
 //  - keystrokes (xterm.onData) are forwarded verbatim as `data` to pty_write.
 //  - unmount closes the panel (pty_close) and disposes xterm.
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, waitFor, act } from '@testing-library/react'
 
 const PANEL_ID = 42
@@ -30,6 +30,13 @@ let sshExitHandler: ((e: { payload: { id: number; error: string | null } }) => v
 // When set, `ssh_open` rejects with this message — simulates a synchronous
 // connection-setup failure (bad target / empty host) returned by the backend.
 let sshOpenError: string | null = null
+// When set, the NEXT `pty_resize` rejects with this error — simulates a
+// dropped daemon request at a cold start (#143: the resize that never
+// reached ConPTY left the child at a stale size forever).
+let ptyResizeError: Error | null = null
+// The foreground process name `panel_processes` reports for this panel —
+// drives the #143 post-resize redraw resync gate.
+let panelProcessName: string | null = null
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: (cmd: string, ...rest: unknown[]) => {
@@ -37,6 +44,14 @@ vi.mock('@tauri-apps/api/core', () => ({
     if (cmd === 'ssh_open' && sshOpenError !== null) {
       const msg = sshOpenError
       return Promise.reject(new Error(msg))
+    }
+    if (cmd === 'pty_resize' && ptyResizeError !== null) {
+      const err = ptyResizeError
+      ptyResizeError = null
+      return Promise.reject(err)
+    }
+    if (cmd === 'panel_processes') {
+      return Promise.resolve([{ panelId: 'p-1', process: panelProcessName }])
     }
     if (cmd === 'pty_open' || cmd === 'ssh_open') return Promise.resolve(PANEL_ID)
     return Promise.resolve(undefined)
@@ -54,11 +69,13 @@ vi.mock('@tauri-apps/api/event', () => ({
 const writeMock = vi.fn()
 const onDataMock = vi.fn()
 const onResizeMock = vi.fn()
-const fitMock = vi.fn()
 const disposeMock = vi.fn()
 // The options object the surface passed to `new Terminal(...)` — lets tests
 // pin render-affecting config (e.g. the platform terminal font stack).
-let terminalOpts: { fontFamily?: string } | null = null
+let terminalOpts: {
+  fontFamily?: string
+  windowsPty?: { backend: string; buildNumber: number }
+} | null = null
 
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
@@ -66,7 +83,10 @@ vi.mock('@xterm/xterm', () => ({
     // 80x24 mirrors a fresh xterm before fit; tests that care can override.
     cols = 80
     rows = 24
-    constructor(opts?: { fontFamily?: string }) {
+    constructor(opts?: {
+      fontFamily?: string
+      windowsPty?: { backend: string; buildNumber: number }
+    }) {
       terminalOpts = opts ?? null
       lazyProbe.constructed++
     }
@@ -85,12 +105,6 @@ vi.mock('@xterm/xterm', () => ({
   },
 }))
 
-vi.mock('@xterm/addon-fit', () => ({
-  FitAddon: class {
-    fit = fitMock
-  },
-}))
-
 import { TerminalSurface } from './TerminalSurface'
 
 describe('TerminalSurface', () => {
@@ -103,7 +117,13 @@ describe('TerminalSurface', () => {
     outputHandler = null
     sshExitHandler = null
     sshOpenError = null
+    ptyResizeError = null
+    panelProcessName = null
     lazyProbe.constructed = 0
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
   // Lazy terminal boot (quickupdate 2026-11-18, the speed HITL): the panel's
@@ -164,6 +184,56 @@ describe('TerminalSurface', () => {
     )
   })
 
+  // --- ConPTY declaration (#143, "term bug 2") ------------------------------
+  //
+  // A Windows local panel's bytes come out of ConPTY, which breaks the Unix
+  // pty contract xterm assumes (grown rows arrive as empty viewport rows, not
+  // scrollback). xterm's workarounds activate only when the app declares the
+  // host via `windowsPty` — without it, TUI redraws landed on rows xterm had
+  // wrapped/shifted and the screen overprinted ("crooked terminal"). The
+  // declaration is LOCAL-panel-only: an SSH panel's bytes come from the
+  // server's Unix pty, and claiming ConPTY for them would garble a normal
+  // Unix stream.
+  //
+  // jsdom exposes no `navigator.userAgentData`, so the UA-CH probe resolves
+  // null and the option takes its unknown-era fallback build — the exact
+  // value is pinned to make regressions legible.
+
+  const WIN_UA =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+  const MAC_UA =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15'
+
+  afterEach(() => {
+    // The UA overrides below land on the navigator instance; deleting them
+    // hands the browser default back so the next test stays unpolluted.
+    delete (window.navigator as { userAgent?: string }).userAgent
+  })
+
+  it('declares the ConPTY host for a local panel on Windows', async () => {
+    Object.defineProperty(window.navigator, 'userAgent', { value: WIN_UA, configurable: true })
+    render(<TerminalSurface />)
+
+    await waitFor(() => expect(terminalOpts).not.toBeNull())
+    expect(terminalOpts?.windowsPty).toEqual({ backend: 'conpty', buildNumber: 19045 })
+  })
+
+  it('never declares ConPTY for a remote panel on Windows (Unix pty on the server)', async () => {
+    Object.defineProperty(window.navigator, 'userAgent', { value: WIN_UA, configurable: true })
+    render(<TerminalSurface sshTarget="adam@example.com" />)
+
+    await waitFor(() => expect(terminalOpts).not.toBeNull())
+    expect(terminalOpts?.windowsPty).toBeUndefined()
+  })
+
+  it('never declares ConPTY off Windows (macOS panel)', async () => {
+    Object.defineProperty(window.navigator, 'userAgent', { value: MAC_UA, configurable: true })
+    render(<TerminalSurface />)
+
+    await waitFor(() => expect(terminalOpts).not.toBeNull())
+    expect(terminalOpts?.windowsPty).toBeUndefined()
+  })
+
   // Bug (2026-08-30, Windows/ConPTY screenshot): a fit that runs between the
   // first fit and the onResize registration (the ResizeObserver's initial
   // callback fires before pty_open resolves) changes xterm's geometry but
@@ -183,6 +253,90 @@ describe('TerminalSurface', () => {
         rows: 24,
       }),
     )
+  })
+
+  // --- Resize reconciliation (#143, the 174x40 vs 160x38 report) ------------
+  //
+  // The numbers from the bug report: the child believed 174x40 while xterm
+  // held 160x38 — a resize that never reached ConPTY at a cold start. The
+  // open round-trip takes seconds (daemon), the fit that runs during it has
+  // no onResize handler to report through yet, and the repair resize after
+  // the open swallowed its own failure (`void invoke`). Contract: a resize
+  // that fails is VISIBLE and does not stick — the periodic paint tick
+  // re-sends the current geometry until the shell agrees with the renderer.
+
+  it('re-sends the resize on the next tick after a failed one', async () => {
+    ptyResizeError = new Error('daemon dropped the resize (cold start)')
+    vi.useFakeTimers()
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    render(<TerminalSurface />)
+
+    await vi.advanceTimersByTimeAsync(100)
+    const resizeCalls = () => invokeMock.mock.calls.filter(([cmd]) => cmd === 'pty_resize')
+    expect(resizeCalls().length).toBe(1) // the post-open resize — the failed one
+
+    // The drop must be visible, not silent glue.
+    expect(errorSpy).toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(4000)
+    // + the 50 ms debounce of the tick's own re-send
+    await vi.advanceTimersByTimeAsync(100)
+    expect(resizeCalls().length).toBe(2) // the tick healed it
+    expect(resizeCalls()[1][1]).toEqual({ id: PANEL_ID, cols: 80, rows: 24 })
+    errorSpy.mockRestore()
+  })
+
+  it('does not re-send resizes while the shell already agrees', async () => {
+    vi.useFakeTimers()
+    render(<TerminalSurface />)
+
+    await vi.advanceTimersByTimeAsync(100)
+    const resizeCalls = () => invokeMock.mock.calls.filter(([cmd]) => cmd === 'pty_resize')
+    expect(resizeCalls().length).toBe(1)
+
+    await vi.advanceTimersByTimeAsync(8000)
+    expect(resizeCalls().length).toBe(1) // consistent geometry costs nothing
+  })
+
+  // --- Post-resize redraw resync (#143, the claude-agents-only crooked) -----
+  //
+  // Probe evidence (cc-capture.bin, 2026-12-13): Claude Code DOES re-layout
+  // at the new width after a resize, but ConPTY's repaint of the OLD width
+  // wraps inside the new grid and shifts the rows by the wrap remainder —
+  // Ink's cursor anchor desyncs from the real grid and every later frame
+  // draws displaced. The user remedy for a garbled pane is Ctrl+L (clear +
+  // full redraw), which re-anchors the app's UI. Automated: right after a
+  // resize lands on a Windows local panel, ask who owns the foreground; a
+  // Node/Ink process (Claude Code) gets ONE Ctrl+L. PowerShell and friends
+  // (which re-read the console size every frame) must NOT receive it.
+
+  it('sends Ctrl+L to a Node foreground process after a successful resize on Windows', async () => {
+    Object.defineProperty(window.navigator, 'userAgent', { value: WIN_UA, configurable: true })
+    panelProcessName = 'node.exe'
+    vi.useFakeTimers()
+    render(
+      <TerminalSurface context={{ workspaceId: 'ws', tabId: 't', panelId: 'p-1' }} />,
+    )
+
+    await vi.advanceTimersByTimeAsync(500)
+    expect(invokeMock).toHaveBeenCalledWith('pty_write', {
+      id: PANEL_ID,
+      data: '\x0c',
+    })
+  })
+
+  it('leaves non-Node foreground processes alone (no Ctrl+L into PowerShell)', async () => {
+    Object.defineProperty(window.navigator, 'userAgent', { value: WIN_UA, configurable: true })
+    panelProcessName = 'powershell.exe'
+    vi.useFakeTimers()
+    render(
+      <TerminalSurface context={{ workspaceId: 'ws', tabId: 't', panelId: 'p-1' }} />,
+    )
+
+    await vi.advanceTimersByTimeAsync(500)
+    expect(
+      invokeMock.mock.calls.filter(([cmd]) => cmd === 'pty_write'),
+    ).toHaveLength(0)
   })
 
   it('writes matching-id PTY output to xterm', async () => {
@@ -241,6 +395,50 @@ describe('TerminalSurface', () => {
       expect(invokeMock).toHaveBeenCalledWith('pty_close', { id: PANEL_ID }),
     )
     expect(disposeMock).toHaveBeenCalled()
+  })
+
+  // --- Complete restart (#144) ----------------------------------------------
+  //
+  // "Restart this terminal pane completely": the tab context menu bumps the
+  // `restartToken` prop, and the surface must answer with a FULL teardown —
+  // the old PTY closed, xterm disposed — followed by a fresh boot (new PTY,
+  // fresh shell), exactly like unmount + mount. The report of the new handle
+  // arrives through onOpened as with any boot.
+
+  it('restarts completely when restartToken changes: old PTY closed, fresh one opened', async () => {
+    const onOpened = vi.fn()
+    const { rerender } = render(<TerminalSurface onOpened={onOpened} />)
+    await waitFor(() => expect(onOpened).toHaveBeenCalledTimes(1))
+
+    rerender(<TerminalSurface onOpened={onOpened} restartToken={1} />)
+
+    // A fresh boot happened (a second open + a second handle report)...
+    await waitFor(() => expect(onOpened).toHaveBeenCalledTimes(2))
+    expect(
+      invokeMock.mock.calls.filter(([cmd]) => cmd === 'pty_open'),
+    ).toHaveLength(2)
+    // ...and the OLD session was torn down (closed + disposed), not reused.
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith('pty_close', { id: PANEL_ID }),
+    )
+    expect(disposeMock).toHaveBeenCalled()
+  })
+
+  it('does not restart when rerendering without a token change', async () => {
+    const onOpened = vi.fn()
+    const { rerender } = render(<TerminalSurface onOpened={onOpened} label="a" />)
+    await waitFor(() => expect(onOpened).toHaveBeenCalledTimes(1))
+
+    rerender(<TerminalSurface onOpened={onOpened} label="b" />)
+    rerender(<TerminalSurface onOpened={onOpened} label="b" focused />)
+
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 25))
+    })
+    expect(onOpened).toHaveBeenCalledTimes(1)
+    expect(
+      invokeMock.mock.calls.filter(([cmd]) => cmd === 'pty_open'),
+    ).toHaveLength(1)
   })
 
   // --- Phase 16: SSH parity (Issue #17, AC3) --------------------------------
