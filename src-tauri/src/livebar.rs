@@ -359,6 +359,11 @@ pub fn ensure_tray(app: &AppHandle) -> bool {
                 menu,
                 items: Vec::new(),
             });
+            // #147 diagnosis aid (PO 2026-12-14): creation is silent and
+            // Windows may tuck the fresh icon into the hidden overflow —
+            // one info line makes "is the icon there at all?" answerable
+            // from the dev console alone.
+            log::info!("[livebar] tray icon created (id={TRAY_ID}) — left click opens the panel near the cursor, right click the menu; Windows may keep it under the taskbar's hidden-icons chevron at first");
             true
         }
         Err(e) => {

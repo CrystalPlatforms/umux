@@ -2575,9 +2575,15 @@ pub fn run() {
             // (the banner-window precedent). A failed tray build logs and
             // continues — the app runs fine without it.
             livebar::spawn_menu_worker(app.handle().clone());
-            livebar::sync_tray(app.handle(), initial_settings.livebar.enabled);
             if initial_settings.livebar.enabled {
+                livebar::sync_tray(app.handle(), true);
                 livebar::ensure_panel(app.handle());
+            } else {
+                // #147 diagnosis aid (PO 2026-12-14): a persisted
+                // livebar.enabled=false removes the icon by design — say so
+                // out loud, so "where is the Livebar?" is answered by the
+                // console instead of a silent boot.
+                log::info!("[livebar] disabled by settings (livebar.enabled=false) — no tray icon will show; turn the switch back on in Settings → umux Livebar");
             }
             Ok(())
         })
