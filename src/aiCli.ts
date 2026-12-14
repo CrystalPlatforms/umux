@@ -14,7 +14,17 @@ export const AI_CLI_PROCESS_NAMES = ['claude', 'codex', 'gemini', 'aider'] as co
 /// Accepts a bare name or a path (basename compared), case-insensitively;
 /// null/undefined/empty mean "no program" and never match.
 export function isAiCliProcess(name: string | null | undefined): boolean {
-  if (name == null || name === '') return false
+  return aiCliNameOf(name) != null
+}
+
+/// The CANONICAL presence name for a foreground process: the lowercased
+/// basename when it is on the closed list, null otherwise. The Agents View
+/// (#128, v2.0.0) shows this as the row's agent type — "claude", "codex",
+/// "gemini", "aider" — so the poll's raw paths (`/usr/local/bin/claude`)
+/// never leak into the UI.
+export function aiCliNameOf(name: string | null | undefined): string | null {
+  if (name == null || name === '') return null
   const base = name.split('/').pop() ?? name
-  return (AI_CLI_PROCESS_NAMES as readonly string[]).includes(base.toLowerCase())
+  const lower = base.toLowerCase()
+  return (AI_CLI_PROCESS_NAMES as readonly string[]).includes(lower) ? lower : null
 }

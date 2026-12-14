@@ -125,7 +125,12 @@ import {
   type UnreadMarkers,
 } from './unreadMarkers'
 import { type NotificationTarget } from './notificationRouting'
-import { isAiCliProcess } from './aiCli'
+import { aiCliNameOf } from './aiCli'
+import {
+  emptyAgentsView,
+  reconcileAgentsView,
+  type AgentsViewRuntime,
+} from './agentsView'
 import { SettingsDialog } from './SettingsDialog'
 import { CloseConfirmDialog } from './CloseConfirmDialog'
 import {
@@ -3388,6 +3393,14 @@ export function WorkspaceShell() {
   const [unread, setUnread] = useState<UnreadMarkers>(initialUnreadMarkers)
   const unreadRef = useRef(unread)
   unreadRef.current = unread
+  // Presence (model v2), kept as a NAME map for the Agents View (#128,
+  // v2.0.0): panelId -> the known AI CLI's canonical name. The machines only
+  // ever see the boolean (applySignal 'presence'); the NAME lands here from
+  // the same poll answers, so the view can say "claude" instead of a bare
+  // dot. Entries live exactly as long as the panel's pty entry.
+  const [presence, setPresence] = useState<Record<string, string>>({})
+  const presenceRef = useRef(presence)
+  presenceRef.current = presence
   // "Currently viewed" = the focused panel of the ACTIVE tab of the ACTIVE
   // workspace — the panel that visibly owns the keyboard (activePanelOf's
   // first-panel fallback covers the boot state). Only this panel may never
@@ -3613,6 +3626,35 @@ export function WorkspaceShell() {
     setUnread((m) => notePanelViewed(m, viewedPanelId))
   }, [viewedPanelId])
 
+  // --- Agents View data model (#128, v2.0.0 / plan F3) -----------------------
+  //
+  // The pure reconcile (agentsView.ts) runs whenever ANY row input moves —
+  // the workspace tree, the live statuses, the presence names, the unread
+  // markers, the viewed panel — and holds the ordered rows both sidebar
+  // renderings (F5) and the Livebar (F6) render from. Membership/ordering
+  // decisions live in the pure module; this is only the host glue.
+  const [agentsView, setAgentsView] = useState<AgentsViewRuntime>(emptyAgentsView)
+  const agentsViewRef = useRef(agentsView)
+  agentsViewRef.current = agentsView
+  useEffect(() => {
+    setAgentsView(
+      reconcileAgentsView(
+        agentsViewRef.current,
+        {
+          state: stateRef.current,
+          statuses,
+          presence,
+          lastSignalAt: unreadRef.current.lastSignalAt,
+          unread: unreadRef.current,
+          viewedPanelId,
+          sessionRestoreEnabled: settingsRef.current.sessionRestoreEnabled,
+        },
+        performance.now(),
+      ),
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, statuses, presence, unread, viewedPanelId, settings.sessionRestoreEnabled])
+
   // Quiet-check tick (working -> idle once output goes silent) plus pruning of
   // machines whose panel no longer exists in any open workspace (closing a
   // panel or workspace must not leak its machine). One interval for every
@@ -3627,8 +3669,16 @@ export function WorkspaceShell() {
       }
       // Prune backend-handle reports alongside the machines (#28): a closed
       // panel's entry must go so the map only ever describes live panels.
+      // The presence NAME map (#128) follows its pty entry out.
       for (const pid of ptyIdsRef.current.keys()) {
-        if (!live.has(pid)) ptyIdsRef.current.delete(pid)
+        if (!live.has(pid)) {
+          ptyIdsRef.current.delete(pid)
+          setPresence((prev) => {
+            if (!(pid in prev)) return prev
+            const { [pid]: _gone, ...rest } = prev
+            return rest
+          })
+        }
       }
       let changed = false
       const now = performance.now()
@@ -3697,9 +3747,27 @@ export function WorkspaceShell() {
             { panels: localPanels },
           )
             .then((answers) => {
+              // The NAME map rides the same answers (#128): the closed-list
+              // canonical name ("claude", …) is what the Agents View rows
+              // show as the agent type; a non-CLI foreground removes the
+              // panel's entry (the machines still get the boolean).
+              let next = presenceRef.current
+              let changed = false
               for (const answer of answers) {
-                applySignal(answer.panelId, 'presence', isAiCliProcess(answer.process))
+                const name = aiCliNameOf(answer.process)
+                if (name != null) {
+                  if (next[answer.panelId] !== name) {
+                    next = { ...next, [answer.panelId]: name }
+                    changed = true
+                  }
+                } else if (answer.panelId in next) {
+                  const { [answer.panelId]: _gone, ...rest } = next
+                  next = rest
+                  changed = true
+                }
+                applySignal(answer.panelId, 'presence', name != null)
               }
+              if (changed) setPresence(next)
             })
             .catch((e) => console.error('panel_processes failed:', e))
         }

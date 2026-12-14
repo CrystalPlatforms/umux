@@ -358,7 +358,7 @@ body {
 
 /* ---- Workspace list ------------------------------------------------------ */
 
-/* View switcher (#130, v2.0.0): the [Local][Agents][SSH] tab row between the
+/* View switcher (issue 130, v2.0.0): the [Local][Agents][SSH] tab row between the
    app chrome and the sidebar body. Compact text tabs in one shared strip;
    the active tab carries the accent underline like the terminal tab bar's
    active edge. */
@@ -419,7 +419,7 @@ body {
   text-overflow: ellipsis;
 }
 
-/* Inline label rename (#130): a slim input inside the tab, sized to the
+/* Inline label rename (issue 130): a slim input inside the tab, sized to the
    strip. Text stays selectable. */
 .switcher-rename {
   height: 20px;
@@ -429,14 +429,14 @@ body {
   width: 76px;
 }
 
-/* Full-height sidebar views behind the non-Local switcher tabs (#130). */
+/* Full-height sidebar views behind the non-Local switcher tabs (issue 130). */
 .sidebar-view {
   flex: 1;
   overflow-y: auto;
   padding: 8px;
 }
 
-/* SSH coming-soon placeholder (v2.0.0 / #130): plain text, no dead-ends. */
+/* SSH coming-soon placeholder (v2.0.0 / issue 130): plain text, no dead-ends. */
 .ssh-view {
   display: flex;
   flex-direction: column;
