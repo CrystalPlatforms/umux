@@ -361,7 +361,7 @@ body {
 /* View switcher (issue 130, v2.0.0): the [Local][Agents] tab row between the
    app chrome and the sidebar body. The tabs split the strip evenly — each
    takes exactly half of it at ANY sidebar width (flex-basis zero, so no
-   hardcoded pixels; PO 2026-12-14, #151). The active tab carries the accent
+   hardcoded pixels; PO 2026-12-14, issue 151). The active tab carries the accent
    underline like the terminal tab bar's active edge. */
 .view-switcher {
   display: flex;
@@ -614,7 +614,7 @@ body {
   flex: 1;
 }
 
-/* Row affordances in the separate view (#152, PO 2026-12-14): the SAME
+/* Row affordances in the separate view (issue 152, PO 2026-12-14): the SAME
    hover wash, text brightening and press feedback the docked list's rows
    carry — spelled out for THIS list so the two placements can never drift
    apart, whatever lands in the stylesheet later. */
