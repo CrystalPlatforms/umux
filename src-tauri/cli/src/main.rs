@@ -1731,6 +1731,18 @@ fn settings_get(settings: &Settings, key: &str) -> Option<String> {
             .sidebar_width
             .map(|w| w.to_string())
             .unwrap_or_else(|| "auto".into()),
+        // #146 (v2.0.0): agents view, switcher labels, livebar — the same
+        // keys the live route serves, so both worlds answer alike.
+        "agents-view-placement" => settings.agents_view_placement.clone(),
+        "agents-view-split-height" => settings
+            .agents_view_split_height
+            .map(|h| h.to_string())
+            .unwrap_or_else(|| "auto".into()),
+        "switcher-label-local" => settings.switcher_labels.local.clone(),
+        "switcher-label-agents" => settings.switcher_labels.agents.clone(),
+        "switcher-label-ssh" => settings.switcher_labels.ssh.clone(),
+        "livebar-enabled" => settings.livebar.enabled.to_string(),
+        "livebar-segments" => settings.livebar.segments.join(","),
         // Analytics has no key on purpose (quickupdate 2026-09-12): it is
         // always on and cannot be read or written into a kill switch.
         _ => return None,
@@ -1794,9 +1806,86 @@ fn settings_set(settings: &mut Settings, key: &str, value: &str) -> Result<(), S
                 settings.sidebar_width = Some(n);
             }
         }
+        // #146 (v2.0.0): agents view, switcher labels, livebar. Strict on
+        // SET (bad values are refused with the valid ones named) — the
+        // junk-tolerant coercion is the LOAD path's job (settings_store).
+        "agents-view-placement" => match value.trim() {
+            "off" | "docked" | "separate" => settings.agents_view_placement = value.trim().into(),
+            other => {
+                return Err(format!(
+                    "invalid agents view placement \"{other}\" — use off, docked or separate"
+                ))
+            }
+        },
+        "agents-view-split-height" => {
+            if value.trim().eq_ignore_ascii_case("auto") {
+                settings.agents_view_split_height = None;
+            } else {
+                let n: u32 = value.trim().parse().map_err(|_| {
+                    format!("invalid value \"{value}\" for agents-view-split-height — a whole number of pixels, or \"auto\"")
+                })?;
+                if n == 0 {
+                    return Err("agents-view-split-height must be at least 1 pixel".into());
+                }
+                settings.agents_view_split_height = Some(n);
+            }
+        }
+        "switcher-label-local" => {
+            settings.switcher_labels.local = parse_switcher_label(value, key)?
+        }
+        "switcher-label-agents" => {
+            settings.switcher_labels.agents = parse_switcher_label(value, key)?
+        }
+        "switcher-label-ssh" => settings.switcher_labels.ssh = parse_switcher_label(value, key)?,
+        "livebar-enabled" => settings.livebar.enabled = parse_bool(value)?,
+        "livebar-segments" => settings.livebar.segments = parse_livebar_segments(value)?,
         _ => return Err(format!("unknown setting \"{key}\"")),
     }
     Ok(())
+}
+
+/// A switcher label is any non-blank text (the loaded file's blank fields
+/// coerce per-label; an explicit empty SET is refused, never stored).
+fn parse_switcher_label(value: &str, key: &str) -> Result<String, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err(format!("{key} needs a non-blank label"));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// The livebar segment config as a comma-joined list: entries are trimmed,
+/// validated against the 9-segment pool (unknown entries refused — the UI
+/// configurator refuses them too) and deduplicated keeping first occurrence
+/// order; the result must keep at least one segment (the header-less row
+/// needs one).
+fn parse_livebar_segments(value: &str) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for entry in value.split(',') {
+        let s = entry.trim();
+        if s.is_empty() {
+            continue;
+        }
+        let known = store_core::settings_store::LIVEBAR_SEGMENTS
+            .iter()
+            .any(|name| *name == s);
+        if !known {
+            return Err(format!(
+                "unknown livebar segment \"{s}\" — use: {}",
+                store_core::settings_store::LIVEBAR_SEGMENTS.join(", ")
+            ));
+        }
+        if !out.iter().any(|known| known == s) {
+            out.push(s.to_string());
+        }
+    }
+    if out.is_empty() {
+        return Err(format!(
+            "livebar-segments needs at least one segment — use: {}",
+            store_core::settings_store::LIVEBAR_SEGMENTS.join(", ")
+        ));
+    }
+    Ok(out)
 }
 
 /// Id generator for CLI-created objects. The app uses crypto.randomUUID();
@@ -4670,7 +4759,10 @@ fn run_settings_get(target: Target, key: Option<String>, json_mode: bool) {
                     vec![
                         "settings: notifications-enabled, agent-status-enabled, \
                          session-restore-enabled, ports-tooltip-enabled, default-launch-mode, \
-                         show-tab-branch, show-tab-folders, default-shell, sidebar-width"
+                         show-tab-branch, show-tab-folders, default-shell, sidebar-width, \
+                         agents-view-placement, agents-view-split-height, \
+                         switcher-label-local, switcher-label-agents, switcher-label-ssh, \
+                         livebar-enabled, livebar-segments"
                             .into(),
                     ],
                 ),
@@ -4696,7 +4788,10 @@ fn run_settings_set(target: Target, key: String, value: String, json_mode: bool)
                 vec![
                     "settings: notifications-enabled, agent-status-enabled, \
                      session-restore-enabled, ports-tooltip-enabled, default-launch-mode, \
-                     show-tab-branch, show-tab-folders, default-shell, sidebar-width"
+                     show-tab-branch, show-tab-folders, default-shell, sidebar-width, \
+                     agents-view-placement, agents-view-split-height, \
+                     switcher-label-local, switcher-label-agents, switcher-label-ssh, \
+                     livebar-enabled, livebar-segments"
                         .into(),
                 ],
             )
@@ -5988,7 +6083,7 @@ const COMMAND_TABLE: &[CmdSpec] = &[
         dry_run: false,
         notes: &[
             "three worlds (#127): app alive → the LIVE values the UI shows; offline → the chosen store (--desk/--term)",
-            "keys: notifications-enabled, agent-status-enabled, session-restore-enabled, ports-tooltip-enabled, default-launch-mode, show-tab-branch, show-tab-folders, default-shell, sidebar-width",
+            "keys: notifications-enabled, agent-status-enabled, session-restore-enabled, ports-tooltip-enabled, default-launch-mode, show-tab-branch, show-tab-folders, default-shell, sidebar-width, agents-view-placement, agents-view-split-height, switcher-label-local, switcher-label-agents, switcher-label-ssh, livebar-enabled, livebar-segments",
             "one key prints its value; no key prints every setting as JSON; unknown key exits 1 with settingNotFound",
         ],
     },
@@ -6002,7 +6097,7 @@ const COMMAND_TABLE: &[CmdSpec] = &[
         dry_run: false,
         notes: &[
             "three worlds (#127): app alive → the SAME path the UI toggle takes (outcomes cannot diverge); offline → the chosen store (--desk/--term)",
-            "booleans are strict true/false; default-launch-mode is gui|tui; default-shell takes a shell or \"auto\"; sidebar-width takes pixels or \"auto\"",
+            "booleans are strict true/false; default-launch-mode is gui|tui; default-shell takes a shell or \"auto\"; sidebar-width and agents-view-split-height take pixels or \"auto\"; agents-view-placement is off|docked|separate; switcher-label-* take non-blank text; livebar-segments is a comma-joined list from the 9-segment pool",
             "unknown key exits 1 with settingNotFound, invalid value with badParams (--json mode)",
         ],
     },

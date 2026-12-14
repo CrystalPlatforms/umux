@@ -513,6 +513,13 @@ fn offline_settings_cover_every_app_domain_key() {
         ("default-launch-mode", "tui", "tui"),
         ("show-tab-branch", "false", "false"),
         ("show-tab-folders", "true", "true"),
+        // #146 (v2.0.0): agents view, switcher labels, livebar.
+        ("agents-view-placement", "separate", "separate"),
+        ("switcher-label-local", "Work", "Work"),
+        ("switcher-label-agents", "Team", "Team"),
+        ("switcher-label-ssh", "Serwery", "Serwery"),
+        ("livebar-enabled", "false", "false"),
+        ("livebar-segments", "folder,agent-status,folder,unread", "folder,agent-status,unread"),
     ] {
         let (_, stderr, code) = run(dir.path(), &["settings", "set", key, value, "--desk", "--json"]);
         assert_eq!(code, Some(0), "{key}: {stderr}");
@@ -541,13 +548,47 @@ fn offline_settings_cover_every_app_domain_key() {
     let (_, _, code) = run(dir.path(), &["settings", "set", "sidebar-width", "wide", "--desk"]);
     assert_eq!(code, Some(1));
 
+    // agents-view-split-height (#146): pixels round-trip, "auto" clears,
+    // junk is refused.
+    let (_, _, code) = run(dir.path(), &["settings", "set", "agents-view-split-height", "180", "--desk"]);
+    assert_eq!(code, Some(0));
+    let (stdout, _, _) = run(dir.path(), &["settings", "get", "agents-view-split-height", "--desk", "--json"]);
+    let doc: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(doc["value"], "180");
+    let (_, _, code) = run(dir.path(), &["settings", "set", "agents-view-split-height", "auto", "--desk"]);
+    assert_eq!(code, Some(0));
+    let (stdout, _, _) = run(dir.path(), &["settings", "get", "agents-view-split-height", "--desk", "--json"]);
+    let doc: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(doc["value"], "auto");
+    let (_, _, code) = run(dir.path(), &["settings", "set", "agents-view-split-height", "wide", "--desk"]);
+    assert_eq!(code, Some(1));
+
+    // agents-view-placement (#146): only the three placements are accepted.
+    let (_, _, code) = run(dir.path(), &["settings", "set", "agents-view-placement", "docked", "--desk"]);
+    assert_eq!(code, Some(0));
+    let (stdout, _, _) = run(dir.path(), &["settings", "get", "agents-view-placement", "--desk", "--json"]);
+    let doc: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(doc["value"], "docked");
+    let (_, _, code) = run(dir.path(), &["settings", "set", "agents-view-placement", "floating", "--desk"]);
+    assert_eq!(code, Some(1));
+
+    // livebar-segments (#146): unknown segments and an empty list are refused.
+    let (_, _, code) = run(dir.path(), &["settings", "set", "livebar-segments", "nope", "--desk"]);
+    assert_eq!(code, Some(1));
+    let (_, _, code) = run(dir.path(), &["settings", "set", "livebar-segments", ",", "--desk"]);
+    assert_eq!(code, Some(1));
+
+    // A blank switcher label is refused (#146).
+    let (_, _, code) = run(dir.path(), &["settings", "set", "switcher-label-ssh", "  ", "--desk"]);
+    assert_eq!(code, Some(1));
+
     // An unknown key is settingNotFound (exit 1), and the enumeration names
     // the whole surface.
     let (_, stderr, code) = run(dir.path(), &["settings", "set", "analytics-enabled", "true", "--desk", "--json"]);
     assert_eq!(code, Some(1), "{stderr}");
     let err: Value = serde_json::from_str(&stderr).unwrap();
     assert_eq!(err["code"], "settingNotFound");
-    assert!(err["next"][0].as_str().unwrap().contains("show-tab-branch"), "{err}");
+    assert!(err["next"][0].as_str().unwrap().contains("livebar-enabled"), "{err}");
 }
 
 // --- the stale-socket path still cleans up -------------------------------------

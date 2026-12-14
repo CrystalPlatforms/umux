@@ -158,6 +158,117 @@ describe('coerceSettings', () => {
         .storestation,
     ).toEqual({ daemonEnabled: false, autostartEnabled: true })
   })
+
+  // --- v2.0.0 (#146): agents view, switcher labels, livebar --------------------
+
+  // AC1: a pre-v2.0.0 settings.json (no new keys) loads with placement "off",
+  // labels at their defaults and the livebar ON with the default row — the
+  // additive rule, mirrored on the Rust side (settings_store round-trip).
+  it('fills a pre-v2.0.0 payload with the v2 defaults (#146)', () => {
+    const legacy = { notificationsEnabled: true, sidebarWidth: 320 }
+
+    const next = coerceSettings(legacy)
+
+    expect(next.agentsViewPlacement).toBe('off')
+    expect(next.agentsViewSplitHeight).toBe(null)
+    expect(next.switcherLabels).toEqual({ local: 'Local', agents: 'Agents', ssh: 'SSH' })
+    expect(next.livebar).toEqual({
+      enabled: true,
+      segments: ['agent-status', 'workspace', 'folder'],
+    })
+  })
+
+  it('defaults every new key for an empty/null payload (#146)', () => {
+    const next = coerceSettings({})
+    expect(next.agentsViewPlacement).toBe('off')
+    expect(next.agentsViewSplitHeight).toBe(null)
+    expect(next.switcherLabels).toEqual({ local: 'Local', agents: 'Agents', ssh: 'SSH' })
+    expect(next.livebar.enabled).toBe(true)
+    expect(next.livebar.segments).toEqual(['agent-status', 'workspace', 'folder'])
+  })
+
+  // AC2a: the placement enum whitelist — junk → "off", known values survive.
+  it('coerces a junk agentsViewPlacement back to off and keeps the known ones (#146)', () => {
+    expect(coerceSettings({ agentsViewPlacement: 'floating' }).agentsViewPlacement).toBe('off')
+    expect(coerceSettings({ agentsViewPlacement: 42 }).agentsViewPlacement).toBe('off')
+    expect(coerceSettings({ agentsViewPlacement: 'docked' }).agentsViewPlacement).toBe('docked')
+    expect(coerceSettings({ agentsViewPlacement: 'separate' }).agentsViewPlacement).toBe('separate')
+    expect(coerceSettings({ agentsViewPlacement: 'off' }).agentsViewPlacement).toBe('off')
+  })
+
+  // The split height — the sidebarWidth coercion verbatim.
+  it('coerces agentsViewSplitHeight like sidebarWidth (#146)', () => {
+    expect(coerceSettings({ agentsViewSplitHeight: 180 }).agentsViewSplitHeight).toBe(180)
+    expect(coerceSettings({ agentsViewSplitHeight: 0 }).agentsViewSplitHeight).toBe(null)
+    expect(coerceSettings({ agentsViewSplitHeight: -5 }).agentsViewSplitHeight).toBe(null)
+    expect(coerceSettings({ agentsViewSplitHeight: 180.5 }).agentsViewSplitHeight).toBe(181)
+    expect(
+      coerceSettings({ agentsViewSplitHeight: 'tall' as unknown as number })
+        .agentsViewSplitHeight,
+    ).toBe(null)
+  })
+
+  // AC2b: labels fall back PER-LABEL when blank.
+  it('falls back per-label for blank switcher labels, keeping the others (#146)', () => {
+    const next = coerceSettings({ switcherLabels: { local: '  ', agents: 'Team', ssh: '' } })
+    expect(next.switcherLabels).toEqual({ local: 'Local', agents: 'Team', ssh: 'SSH' })
+    expect(
+      coerceSettings({ switcherLabels: { agents: 7 as unknown as string } }).switcherLabels,
+    ).toEqual({ local: 'Local', agents: 'Agents', ssh: 'SSH' })
+    // Renames survive save/reload.
+    const saved = coerceSettings({
+      switcherLabels: { local: 'Work', agents: 'Team', ssh: 'Serwery' },
+    })
+    expect(saved.switcherLabels).toEqual({ local: 'Work', agents: 'Team', ssh: 'Serwery' })
+  })
+
+  // AC2c: the segment list — unknown filtered, duplicates dropped keeping
+  // first-occurrence order, non-array (and an all-junk list) → default three.
+  it('filters and dedupes livebar segments, defaulting on junk (#146)', () => {
+    expect(
+      coerceSettings({
+        livebar: { enabled: true, segments: ['folder', 'bogus', 'agent-status', 'folder', 'unread'] },
+      }).livebar.segments,
+    ).toEqual(['folder', 'agent-status', 'unread'])
+    expect(coerceSettings({ livebar: { segments: 'agent-status' } }).livebar.segments).toEqual([
+      'agent-status',
+      'workspace',
+      'folder',
+    ])
+    expect(coerceSettings({ livebar: { segments: ['nope'] } }).livebar.segments).toEqual([
+      'agent-status',
+      'workspace',
+      'folder',
+    ])
+    expect(coerceSettings({ livebar: { segments: [] } }).livebar.segments).toEqual([
+      'agent-status',
+      'workspace',
+      'folder',
+    ])
+  })
+
+  // The livebar gate: default ON (the recorded PO exception); only an
+  // explicit false turns it off — a pre-v2.0.0 file keeps the tray.
+  it('defaults livebar.enabled ON and keeps an explicit false (#146)', () => {
+    expect(defaultSettings.livebar.enabled).toBe(true)
+    expect(coerceSettings({}).livebar.enabled).toBe(true)
+    expect(coerceSettings({ livebar: { enabled: false, segments: ['unread'] } }).livebar).toEqual({
+      enabled: false,
+      segments: ['unread'],
+    })
+  })
+
+  // AC4 (the wire-shape parity pattern, TS half): defaultSettings serializes
+  // to EXACTLY the wire JSON the Rust Settings::default test pins there.
+  it('defaultSettings agree byte-for-byte with the Rust wire shape on every new key', () => {
+    const wire = JSON.parse(JSON.stringify(defaultSettings))
+    expect(wire.agentsViewPlacement).toBe('off')
+    expect(wire.agentsViewSplitHeight).toBe(null)
+    expect(wire.switcherLabels).toEqual({ local: 'Local', agents: 'Agents', ssh: 'SSH' })
+    expect(JSON.stringify(wire.livebar)).toBe(
+      '{"enabled":true,"segments":["agent-status","workspace","folder"]}',
+    )
+  })
 })
 
 // --- CLI-facing settings surface (#127) --------------------------------------
@@ -270,6 +381,86 @@ describe('applySettingByKey: the CLI→UI shared path (#127)', () => {
       expect(out.error.next[0]).toContain('notifications-enabled')
     }
   })
+
+  // --- the v2.0.0 keys (#146) — the same contracts the Rust settings_set
+  // carries offline, so the CLI and the UI toggle cannot diverge ---------------
+
+  it('agents-view-placement accepts off|docked|separate and refuses the rest (#146)', () => {
+    expect(applySettingByKey('agents-view-placement', 'separate')).toEqual({
+      ok: true,
+      patch: { agentsViewPlacement: 'separate' },
+      value: 'separate',
+    })
+    const out = applySettingByKey('agents-view-placement', 'floating')
+    expect(out.ok).toBe(false)
+    if (!out.ok) expect(out.error.message).toContain('off, docked or separate')
+  })
+
+  it('agents-view-split-height takes whole pixels or "auto" (#146)', () => {
+    expect(applySettingByKey('agents-view-split-height', '180')).toEqual({
+      ok: true,
+      patch: { agentsViewSplitHeight: 180 },
+      value: '180',
+    })
+    expect(applySettingByKey('agents-view-split-height', 'auto')).toEqual({
+      ok: true,
+      patch: { agentsViewSplitHeight: null },
+      value: 'auto',
+    })
+    for (const bad of ['0', '-3', '12.5', 'tall']) {
+      const out = applySettingByKey('agents-view-split-height', bad)
+      expect(out.ok).toBe(false)
+      if (!out.ok) expect(out.error.code).toBe('badParams')
+    }
+  })
+
+  it('switcher-label-* patch the WHOLE labels block from the current values (#146)', () => {
+    // With the defaults as current, the other two labels stay at defaults.
+    expect(applySettingByKey('switcher-label-local', 'Work')).toEqual({
+      ok: true,
+      patch: { switcherLabels: { local: 'Work', agents: 'Agents', ssh: 'SSH' } },
+      value: 'Work',
+    })
+    // With saved renames as current, the siblings keep their saved names —
+    // the shallow-merge safety that makes `settings set` and a UI rename
+    // land the same patch.
+    const current = { ...defaultSettings, switcherLabels: { local: 'Work', agents: 'Team', ssh: 'SSH' } }
+    expect(applySettingByKey('switcher-label-ssh', 'Serwery', current)).toEqual({
+      ok: true,
+      patch: { switcherLabels: { local: 'Work', agents: 'Team', ssh: 'Serwery' } },
+      value: 'Serwery',
+    })
+    // Blank is refused.
+    const out = applySettingByKey('switcher-label-agents', '   ')
+    expect(out.ok).toBe(false)
+    if (!out.ok) expect(out.error.code).toBe('badParams')
+  })
+
+  it('livebar-enabled is a strict boolean patching the whole block (#146)', () => {
+    const current = { ...defaultSettings, livebar: { enabled: true, segments: ['unread'] } }
+    expect(applySettingByKey('livebar-enabled', 'false', current)).toEqual({
+      ok: true,
+      patch: { livebar: { enabled: false, segments: ['unread'] } },
+      value: 'false',
+    })
+    const out = applySettingByKey('livebar-enabled', 'on')
+    expect(out.ok).toBe(false)
+    if (!out.ok) expect(out.error.message).toContain('true or false')
+  })
+
+  it('livebar-segments takes a comma-joined pool list, deduped (#146)', () => {
+    expect(applySettingByKey('livebar-segments', 'folder, agent-status, folder, unread')).toEqual({
+      ok: true,
+      patch: { livebar: { enabled: true, segments: ['folder', 'agent-status', 'unread'] } },
+      value: 'folder,agent-status,unread',
+    })
+    const unknown = applySettingByKey('livebar-segments', 'nope')
+    expect(unknown.ok).toBe(false)
+    if (!unknown.ok) expect(unknown.error.message).toContain('agent-status, workspace, folder')
+    const empty = applySettingByKey('livebar-segments', ',')
+    expect(empty.ok).toBe(false)
+    if (!empty.ok) expect(empty.error.message).toContain('at least one segment')
+  })
 })
 
 describe('readSettingByKey: `settings get` agreement', () => {
@@ -284,6 +475,21 @@ describe('readSettingByKey: `settings get` agreement', () => {
     expect(readSettingByKey(s, 'sidebar-width')).toBe('auto')
     expect(readSettingByKey({ ...s, sidebarWidth: 312 }, 'sidebar-width')).toBe('312')
     expect(readSettingByKey({ ...s, defaultShell: '/bin/zsh' }, 'default-shell')).toBe('/bin/zsh')
+    // The v2.0.0 keys (#146): reads and writes agree per key.
+    expect(readSettingByKey(s, 'agents-view-placement')).toBe('off')
+    expect(readSettingByKey(s, 'agents-view-split-height')).toBe('auto')
+    expect(
+      readSettingByKey({ ...s, agentsViewSplitHeight: 180 }, 'agents-view-split-height'),
+    ).toBe('180')
+    expect(readSettingByKey(s, 'switcher-label-agents')).toBe('Agents')
+    expect(
+      readSettingByKey({ ...s, switcherLabels: { local: 'Local', agents: 'Team', ssh: 'SSH' } }, 'switcher-label-agents'),
+    ).toBe('Team')
+    expect(readSettingByKey(s, 'livebar-enabled')).toBe('true')
+    expect(readSettingByKey(s, 'livebar-segments')).toBe('agent-status,workspace,folder')
+    expect(
+      readSettingByKey({ ...s, livebar: { enabled: true, segments: ['unread', 'folder'] } }, 'livebar-segments'),
+    ).toBe('unread,folder')
   })
 
   it('readAllSettings covers exactly the documented keys', () => {
