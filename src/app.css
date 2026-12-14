@@ -358,6 +358,107 @@ body {
 
 /* ---- Workspace list ------------------------------------------------------ */
 
+/* View switcher (#130, v2.0.0): the [Local][Agents][SSH] tab row between the
+   app chrome and the sidebar body. Compact text tabs in one shared strip;
+   the active tab carries the accent underline like the terminal tab bar's
+   active edge. */
+.view-switcher {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 4px 8px 0;
+  border-bottom: 1px solid var(--border-soft);
+  flex: 0 0 auto;
+}
+
+.view-tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  padding: 4px 10px 6px;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  cursor: pointer;
+  position: relative;
+  max-width: 40%;
+  transition: background 0.1s ease, color 0.1s ease;
+}
+
+.view-tab:hover {
+  background: var(--bg-sidebar-hover);
+  color: var(--text);
+}
+
+.view-tab:active {
+  transform: scale(var(--press-scale));
+}
+
+/* The active tab's accent underline sits ON the strip's bottom border — the
+   same visual language as the terminal tabs' top strip (#70). */
+.view-tab.is-active {
+  color: var(--text);
+}
+
+.view-tab.is-active::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+.view-tab-label {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Inline label rename (#130): a slim input inside the tab, sized to the
+   strip. Text stays selectable. */
+.switcher-rename {
+  height: 20px;
+  padding: 0 6px;
+  font-size: var(--text-xs);
+  min-width: 0;
+  width: 76px;
+}
+
+/* Full-height sidebar views behind the non-Local switcher tabs (#130). */
+.sidebar-view {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+}
+
+/* SSH coming-soon placeholder (v2.0.0 / #130): plain text, no dead-ends. */
+.ssh-view {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  padding: 16px;
+}
+
+.ssh-view__title {
+  font-weight: 700;
+  font-size: var(--text-md);
+  letter-spacing: 0.5px;
+  color: var(--text);
+}
+
+.ssh-view__text {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
 .workspace-list {
   list-style: none;
   margin: 0;

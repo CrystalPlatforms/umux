@@ -367,6 +367,14 @@ function SettingsIcon({ className }: IconProps) {
 
 // --- Context menu state ------------------------------------------------------
 
+/// The sidebar view switcher's tabs (#130, v2.0.0). The keys double as the
+/// `switcherLabels` settings fields, so one lookup renders the (renameable)
+/// label for each. `agents` only appears as a tab while the Agents View
+/// placement is "separate" (#135); `ssh` always shows, with its coming-soon
+/// placeholder (plan carve decision 1 — v2.5.0 slots in without touching the
+/// switcher again).
+type SidebarView = 'local' | 'agents' | 'ssh'
+
 type MenuState = {
   x: number
   y: number
@@ -376,6 +384,9 @@ type MenuState = {
   // tab-scoped actions (Rename tab / Pin tab / Close tab) show instead of
   // the workspace-list actions.
   tabId?: string
+  // Set when the menu was opened from a VIEW-SWITCHER tab (#130, v2.0.0):
+  // the switcher's own action (Rename) shows alone.
+  switcherFor?: SidebarView
   // Set when the menu was opened from a GROUP row (#48): the group actions
   // (Rename group / Delete group) show alongside the shared ones.
   groupId?: string
@@ -749,6 +760,46 @@ export function WorkspaceShell() {
   // Windows right-click, macOS Ctrl+click) — those must not close it again.
   const menuOpenedAtRef = useRef(0)
   const [collapsed, setCollapsed] = useState(false)
+
+  // --- View switcher (#130, v2.0.0) ------------------------------------------
+  //
+  // Which sidebar view is showing. RUNTIME state — Local on every launch
+  // (the story names no persistence requirement), and the labels themselves
+  // are the PERSISTED half (settings.switcherLabels, B1's keys). The Agents
+  // tab exists only in the "separate" placement (#135).
+  const [sidebarView, setSidebarView] = useState<SidebarView>('local')
+  // Inline label rename (double-click or the context menu's Rename): which
+  // tab is being edited and the draft. The INPUT gets the same text-field
+  // shortcut suppression every rename field has (activeTagOf).
+  const [editingSwitcher, setEditingSwitcher] = useState<SidebarView | null>(null)
+  const [editSwitcherLabel, setEditSwitcherLabel] = useState('')
+  const switcherLabelOf = (view: SidebarView): string =>
+    settingsRef.current.switcherLabels[view]
+  const startSwitcherRename = (view: SidebarView) => {
+    setEditingSwitcher(view)
+    setEditSwitcherLabel(switcherLabelOf(view))
+  }
+  const commitSwitcherRename = (view: SidebarView) => {
+    const label = editSwitcherLabel
+    setEditingSwitcher(null)
+    setEditSwitcherLabel('')
+    // A blank commit is a NO-OP: the old label stays (the per-label defaults
+    // live in the load coercion, not here — renaming never reverts).
+    if (label.trim() === '') return
+    if (label === switcherLabelOf(view)) return
+    applySettings({
+      switcherLabels: { ...settingsRef.current.switcherLabels, [view]: label },
+    })
+  }
+  const openSwitcherMenu = (e: React.MouseEvent, view: SidebarView) => {
+    e.preventDefault()
+    e.stopPropagation()
+    holdPortsTip()
+    portsSeq.current += 1
+    setPortsTip(null)
+    menuOpenedAtRef.current = Date.now()
+    setMenu({ x: e.clientX, y: e.clientY, header: false, switcherFor: view })
+  }
 
   // --- Sidebar resize (HITL 2026-08-30) --------------------------------------
   // The sidebar's right edge is a drag handle: the user widens/narrows it
@@ -2426,6 +2477,9 @@ export function WorkspaceShell() {
   }, [state, fullscreenTab])
 
   const startCreate = () => {
+    // The create form lives in the LOCAL view (v2.0.0 switcher): a "New
+    // workspace" fired from another view's context menu lands there first.
+    setSidebarView('local')
     setCreatingKind('workspace')
     setEditingId(null)
     setEditingGroupId(null)
@@ -2434,6 +2488,7 @@ export function WorkspaceShell() {
   /// The "New group" action (#48): the same inline-field pattern, appending
   /// an empty group at the end of the top level.
   const startCreateGroup = () => {
+    setSidebarView('local')
     setCreatingKind('group')
     setEditingId(null)
     setEditingGroupId(null)
@@ -3872,6 +3927,77 @@ export function WorkspaceShell() {
             </div>
           </div>
 
+        {/* View switcher (#130, v2.0.0): [Local][Agents][SSH] above the
+            workspace list, below the app chrome. ALWAYS present — it carries
+            Local. The Agents tab exists only in the "separate" placement
+            (#135); SSH always shows its coming-soon placeholder (plan carve
+            decision 1 — v2.5.0 slots in without touching the switcher
+            again). Every label renames in place (double-click / context
+            menu) and persists through B1's switcherLabels. */}
+        <nav
+          className="view-switcher"
+          aria-label="Sidebar views"
+          data-testid="view-switcher"
+        >
+          {(
+            [
+              { key: 'local' as SidebarView, visible: true },
+              {
+                key: 'agents' as SidebarView,
+                visible: settings.agentsViewPlacement === 'separate',
+              },
+              { key: 'ssh' as SidebarView, visible: true },
+            ] as Array<{ key: SidebarView; visible: boolean }>
+          )
+            .filter((t) => t.visible)
+            .map((t) => (
+              <button
+                key={t.key}
+                aria-pressed={sidebarView === t.key}
+                className={`view-tab${sidebarView === t.key ? ' is-active' : ''}`}
+                data-testid={`view-tab-${t.key}`}
+                title={
+                  t.key === 'ssh' ? 'SSH — arriving in umux v2.5.0' : undefined
+                }
+                onClick={() => setSidebarView(t.key)}
+                onDoubleClick={(e) => {
+                  e.stopPropagation()
+                  startSwitcherRename(t.key)
+                }}
+                onContextMenu={(e) => openSwitcherMenu(e, t.key)}
+                onMouseDown={(e) => {
+                  if (isMenuPress(e)) openSwitcherMenu(e, t.key)
+                }}
+              >
+                {editingSwitcher === t.key ? (
+                  <input
+                    className="text-input switcher-rename"
+                    aria-label={`Rename ${settings.switcherLabels[t.key]} view`}
+                    autoFocus
+                    value={editSwitcherLabel}
+                    onChange={(e) => setEditSwitcherLabel(e.target.value)}
+                    onClick={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') commitSwitcherRename(t.key)
+                      if (e.key === 'Escape') {
+                        setEditingSwitcher(null)
+                        setEditSwitcherLabel('')
+                      }
+                    }}
+                    onBlur={() => commitSwitcherRename(t.key)}
+                  />
+                ) : (
+                  <span className="view-tab-label">
+                    {settings.switcherLabels[t.key]}
+                  </span>
+                )}
+              </button>
+            ))}
+        </nav>
+
+        {sidebarView === 'local' && (
+          <>
         {creatingKind != null && (
           <div className="create-form">
             <input
@@ -4387,6 +4513,26 @@ export function WorkspaceShell() {
             />
           )}
         </ul>
+          </>
+        )}
+        {/* The Agents view (#128/#135) renders here in the "separate"
+            placement — the tab only exists in that mode. The rows land with
+            the Agents View UI issue. */}
+        {sidebarView === 'agents' && (
+          <div className="sidebar-view" data-testid="agents-view" />
+        )}
+        {/* SSH (#130, carve decision 1): a coming-soon placeholder naming
+            v2.5.0 — plain text, NO interactive dead-ends (nothing to click,
+            nothing to configure). */}
+        {sidebarView === 'ssh' && (
+          <div className="sidebar-view ssh-view" data-testid="ssh-view">
+            <div className="ssh-view__title">SSH</div>
+            <p className="ssh-view__text">
+              Remote machines arrive in umux v2.5.0 — this view stays a quiet
+              placeholder until then.
+            </p>
+          </div>
+        )}
         </div>
       </aside>
 
@@ -5103,7 +5249,22 @@ export function WorkspaceShell() {
           // time-guarded against the opening gesture.
           onClick={() => setMenu(null)}
         >
-          {menu.wsPickerFor != null ? (
+          {menu.switcherFor != null ? (
+            /* View-switcher menu (#130, v2.0.0): one action — Rename. It
+                drives the same inline edit the double-click starts. */
+            <button
+              className="menu-item"
+              role="menuitem"
+              onClick={() => {
+                const view = menu.switcherFor as SidebarView
+                setMenu(null)
+                startSwitcherRename(view)
+              }}
+            >
+              <PencilIcon />
+              Rename
+            </button>
+          ) : menu.wsPickerFor != null ? (
             /* "Move to workspace ▸" picker (#106): swaps the menu's contents
                 IN PLACE — one button per OTHER workspace; picking one lands
                 the whole selected tab batch there (moveTabsToWorkspace keeps
