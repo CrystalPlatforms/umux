@@ -28,7 +28,10 @@ tauri-plugin-clipboard-manager = "2"
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
-tauri = { version = "2.11.3", features = [] }
+# v2.0.0 (#147): the tray/menu-bar icon (mac menu bar / Windows tray / GNOME
+# AppIndicator) — the Livebar's system-bar presence. Linux renders the tray
+# through the AppIndicator; no tray plugin beyond this built-in feature.
+tauri = { version = "2.11.3", features = ["tray-icon"] }
 tauri-plugin-log = "2"
 portable-pty = "0.8"
 store_core = { path = "store_core" }

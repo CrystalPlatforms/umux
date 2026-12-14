@@ -6,6 +6,10 @@ pub mod cmux_import;
 // the live-state bridge to the frontend.
 pub mod gateway_service;
 pub mod git_branch;
+// v2.0.0 (#147): the umux Livebar backend — tray/menu-bar icon, the native
+// menu mirror of the agent stream (coalesced rebuilds), and the panel
+// window's lifecycle.
+pub mod livebar;
 pub mod listening_ports;
 pub mod notification_service;
 pub mod osc_parser;
@@ -1706,6 +1710,9 @@ async fn save_settings(app: AppHandle, settings: Settings) -> Result<(), String>
         // ON the loop never grabs the socket from the daemon.
         gateway_service::GatewayService::global()
             .set_daemon_enabled(settings.storestation.daemon_enabled);
+        // v2.0.0 (#147): the Livebar toggle's live image — ON creates the
+        // tray icon (idempotent), OFF removes it, none left behind.
+        livebar::sync_tray(&app, settings.livebar.enabled);
         Ok(())
     })
     .await
@@ -2345,6 +2352,9 @@ pub fn run() {
         .manage(mute)
         .manage(last_payload)
         .manage(PendingBannerRequest::default())
+        // v2.0.0 (#147): the Livebar's menu-update inbox + parked tray menu —
+        // managed before setup, which reads it through sync_tray/ensure_tray.
+        .manage(livebar::LivebarState::default())
         .invoke_handler(tauri::generate_handler![
             pty_open,
             pty_write,
@@ -2372,6 +2382,9 @@ pub fn run() {
             banner_take_pending,
             load_settings,
             save_settings,
+            livebar::livebar_update,
+            livebar::livebar_show_panel,
+            livebar::livebar_hide_panel,
             gateway_service::gateway_live_state_respond,
             gateway_service::gateway_op_respond,
             storestation_status,
@@ -2418,7 +2431,7 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(window_state_flags())
-                .with_denylist(&["notification-banner"])
+                .with_denylist(&["notification-banner", "livebar"])
                 .build(),
         );
 
@@ -2553,6 +2566,19 @@ pub fn run() {
             // local socket whenever the daemon does not answer (probe first,
             // bind if absent). One thread for the whole app lifetime.
             gateway_service::GatewayService::spawn(app.handle().clone());
+            // v2.0.0 (#147): the umux Livebar — the tray icon follows the
+            // `livebar.enabled` gate (default ON: the recorded PO exception).
+            // Lives with the app window, NOT Storestation: no daemon, and the
+            // main window's X/close behavior stays untouched. The menu worker
+            // is spawned unconditionally (its idle wait is a parked condvar);
+            // the panel window is built hidden so the first open paints fast
+            // (the banner-window precedent). A failed tray build logs and
+            // continues — the app runs fine without it.
+            livebar::spawn_menu_worker(app.handle().clone());
+            livebar::sync_tray(app.handle(), initial_settings.livebar.enabled);
+            if initial_settings.livebar.enabled {
+                livebar::ensure_panel(app.handle());
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
