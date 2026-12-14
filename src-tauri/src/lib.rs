@@ -2621,6 +2621,11 @@ mod tests {
     //           if unset — that fallback branch is intentionally NOT tested
     //           here, since exercising it would require mutating the global
     //           SHELL var, unsafe under cargo's parallel test threads).
+    //   Unix-only (v2.0.0 TESTY stage — surfaced by the Windows test run): on
+    //   Windows resolve_shell_from answers "powershell.exe" BEFORE the env
+    //   chain — the documented platform contract, the same reason T3 below is
+    //   gated — so this assertion can never hold there.
+    #[cfg(not(windows))]
     #[test]
     fn resolve_shell_none_uses_shell_env() {
         let expected = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
