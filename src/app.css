@@ -358,10 +358,11 @@ body {
 
 /* ---- Workspace list ------------------------------------------------------ */
 
-/* View switcher (issue 130, v2.0.0): the [Local][Agents][SSH] tab row between the
-   app chrome and the sidebar body. Compact text tabs in one shared strip;
-   the active tab carries the accent underline like the terminal tab bar's
-   active edge. */
+/* View switcher (issue 130, v2.0.0): the [Local][Agents] tab row between the
+   app chrome and the sidebar body. The tabs split the strip evenly — each
+   takes exactly half of it at ANY sidebar width (flex-basis zero, so no
+   hardcoded pixels; PO 2026-12-14, #151). The active tab carries the accent
+   underline like the terminal tab bar's active edge. */
 .view-switcher {
   display: flex;
   align-items: stretch;
@@ -382,7 +383,8 @@ body {
   border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   cursor: pointer;
   position: relative;
-  max-width: 40%;
+  flex: 1 1 0;
+  min-width: 0;
   transition: background 0.1s ease, color 0.1s ease;
 }
 
