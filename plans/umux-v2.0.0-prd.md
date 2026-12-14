@@ -1,6 +1,6 @@
-# umux v2.0.0 — PRD (Agents View, unread markers & the sidebar view switcher)
+# umux v2.0.0 — PRD (Agents View, unread markers, the sidebar switcher & umux Livebar)
 
-**Status:** planned — was the core of v1.8.0 ("agent UX & convenience"); **renumbered 2026-09-12** into its own release after the TUI (v1.9.0). The Agents View stories were added 2026-09-08; the placement setting (#135) and the sidebar switcher (#130) come from the 2026-09-12 SSH View discovery.
+**Status:** planned — was the core of v1.8.0 ("agent UX & convenience"); **renumbered 2026-09-12** into its own release after the TUI (v1.9.0). The Agents View stories were added 2026-09-08; the placement setting (#135) and the sidebar switcher (#130) come from the 2026-09-12 SSH View discovery. The **umux Livebar** section (stories #177–#184) was added **2026-12-14**, transcribed from the 2026-10-28 discovery recorded in the repo CLAUDE.md roadmap and the v2.0.0 implementation plan — transcription only, no new scope (see that section's notes).
 **Source of truth:** master PRD [`umux-prd.md`](./umux-prd.md) — on any conflict the master wins.
 **Note:** the *Ecosystem* PRD lives on the `development` branch (as `umux-v3.0.0-prd.md` there); this file is the main-branch extract for roadmap v2.0.0.
 
@@ -10,7 +10,7 @@ When several agents run at once, finished panels are easy to miss — the user h
 
 ## Solution
 
-Finished/waiting panels carry **unread markers** (ring around the panel, badge on its tab and workspace row) that clear only when viewed, plus a **jump-to-unread** shortcut. The **Agents View** lists every currently running agent — as a docked split at the bottom of the sidebar *or* as a separate full view, per a Settings choice. And the sidebar gets a **view switcher — [Local][Agents][SSH]** — with **renameable tab labels**; the SSH tab itself arrives in v2.5.0.
+Finished/waiting panels carry **unread markers** (ring around the panel, badge on its tab and workspace row) that clear only when viewed, plus a **jump-to-unread** shortcut. The **Agents View** lists every currently running agent — as a docked split at the bottom of the sidebar *or* as a separate full view, per a Settings choice. And the sidebar gets a **view switcher — [Local][Agents][SSH]** — with **renameable tab labels**; the SSH tab itself arrives in v2.5.0. The version also ships the **umux Livebar** — the umux logo in the system bar opening a small panel that lists every running agent (see the [umux Livebar](#umux-livebar-177184-added-2026-12-14) section at the end).
 
 ## User Stories
 
@@ -57,3 +57,54 @@ Finished/waiting panels carry **unread markers** (ring around the panel, badge o
 - Agents View for **SSH/remote panels** — deferred (2026-09-08: local panels only for now).
 - The SSH view itself — v2.5.0.
 - Background daemon — v1.7.0. Command palette and shortcut editor — v2.2.0. Native menus — v2.3.0.
+
+---
+
+## umux Livebar (#177–#184, added 2026-12-14)
+
+> Transcribed from the **2026-10-28 discovery** recorded in the repo CLAUDE.md roadmap and the v2.0.0 implementation plan ([`umux-v2.0.0-plan.md`](./umux-v2.0.0-plan.md), carve decisions 5–8) — **no new scope invented**. The record assigned the range #177–#184 without splitting it into numbered stories; the per-story mapping below is the transcription's reading (aligned with the plan's citations and the shipped implementation) and is flagged as a HITL question. On any conflict the master PRD wins.
+
+### Problem
+
+umux lives in a window the user may be nowhere near. When agents churn across workspaces, the only way to see them all today is the sidebar of a visible main window. A system-bar presence — the umux logo — gives the agents a one-click surface visible no matter which window has focus, without any daemon keeping umux alive.
+
+### User stories
+
+*(same numbers as the master PRD, transcribed verbatim-in-meaning from the CLAUDE.md record)*
+
+- **177.** The umux logo in the system bar — the macOS menu bar, the Windows tray, and the GNOME top bar — so the running agents are one click away at all times. *(A static icon; on macOS a monochrome template icon.)*
+- **178.** On GNOME, clicking the AppIndicator icon opens the **native menu** — AppIndicator has no popover API — listing one item per running agent (labels from the shared segment config) plus a persistent **"Open Livebar"** item that opens the panel near the cursor.
+- **179.** On macOS, Windows, and KDE, a click on the icon opens the Livebar panel right by the icon/cursor; right-click opens the menu everywhere; KDE behaves like macOS/Windows.
+- **180.** The Livebar lives with the app window — no system-bar icon while umux is closed, none left behind after a runtime switch-off, **no Storestation involvement**; the main window's X behavior stays unchanged (no close-to-tray).
+- **181.** The panel mirrors the agent-status stream — one row per running agent panel, same latency as the sidebar chips, newest signal first — and closes on an outside click or Esc.
+- **182.** Each row is composed from a **9-segment pool** — agent status, workspace, folder, tab, agent type, git branch, worktree, time running (since detection), unread (whole-row underline while needs-input & unviewed, dropping on view) — with the default row **Agent Status | Workspace | Folder**, git metadata read async with cache and never under the PTY lock, branch/worktree hidden without a git repo.
+- **183.** Clicking a row jumps straight to that agent — the main window opens first if closed, then group → workspace → tab → panel, clearing that panel's unread marker.
+- **184.** A Livebar section in Settings — **on by default** (the PO's recorded exception to the off-by-default rule) — with a drag&drop segment configurator and a live preview row; one configuration drives the panel rows, the tray menu labels, and the preview alike. *(Livebar-only — the Agents View stays untouched.)*
+
+### Implementation decisions (mirroring the carve decisions)
+
+- **Segment pool = 9** (plan decision 5): `agent-status`, `workspace`, `folder`, `tab`, `agent-type`, `git-branch`, `worktree`, `time-running`, `unread` — git branch and worktree count separately (a folder inside a linked worktree would show the worktree name); the default row is **agent-status | workspace | folder**; `unread` renders as the whole-row underline while `needs-attention` & unviewed, dropping on view. *(Risk-registered in the plan: if HITL reads "git branch/worktree" as one segment, the pool becomes 8 — the configurator's data model absorbs either without schema churn.)*
+- **Livebar on by default** (`livebar.enabled: true`) — the recorded PO exception to the off-by-default rule; the Agents View placement itself stays off by default (#135).
+- **One config drives three surfaces** (plan decision 8): one row model feeds the panel rows, the native menu labels, and the Settings preview; the frontend pushes a rows+config snapshot to Rust for the menu, rebuilt coalesced (the agent stream can churn).
+- **GNOME is the constraint platform** (plan risk): no popover API in the AppIndicator — the click opens the native menu; Wayland positioning of the panel near the cursor is best-effort (sizes and presence are the contract, per the Agent Wall precedent).
+- **Local panels only; no daemon:** rows mirror the Agents View's local-panels-only rule; the Livebar lives with the app window — not Storestation — so with umux closed there is no tray icon, and the main window's X behavior stays unchanged.
+- **Shared unread model:** the same unread set as story #56 feeds the row underline (and the Agents View's).
+
+### Validation (per platform — HITL)
+
+- **GNOME AppIndicator:** the click opens the native menu listing the agents; **"Open Livebar"** opens the panel near the cursor.
+- **macOS menu bar / Windows tray / KDE:** the click opens the panel (mac icon monochrome template).
+- Row click jumps (the main window opens first if closed); Esc and an outside click each close the panel; the panel never appears in the taskbar.
+- Configurator changes reflect in the panel, the menu labels, and the preview (one config, three surfaces); the main window's X behavior unchanged.
+
+### HITL questions surfaced by the transcription (listed, not smoothed over)
+
+1. **`worktree` renders blank in the shipped build.** The backend `git_branches` wire resolves a worktree checkout to its branch label but carries no worktree name, so the `worktree` segment (in the pool per the record) renders empty today — the plan's "a folder inside a linked worktree shows the worktree name" is not yet true. HITL decides: extend the wire to carry the worktree name, or merge branch+worktree into one segment (the pre-registered 8-segment reading). Recorded in `src/livebarSegments.ts`; the segment stays in the pool meanwhile.
+2. **The per-story mapping of #177–#184** is the transcription's reading — the discovery recorded facts, not numbered stories. HITL confirms the mapping at release; the content itself is exactly the record's.
+3. **GNOME/Wayland panel positioning** is best-effort (the plan's risk note) — sizes and presence are the contract, positions belong to the compositor.
+
+### Out of Scope
+
+- **"Host SSH" segment** — deferred by the PO (2026-10-28; the deferral is recorded in the CLAUDE.md roadmap only and was never part of the PRD's 9-segment pool).
+- **Agent Wall note:** the record adds that the Livebar row listing works **also in Agent Wall mode** (v2.8.0) — a forward note for that version's carve; the wall itself is v2.8.0 scope and out of this version.
+- **No Storestation involvement** — the Livebar is a window-lives feature: it never runs headless and never outlives the app.
