@@ -115,6 +115,15 @@ import {
 import { NotificationMuteButton } from './NotificationMuteButton'
 import { AgentStatusIndicator } from './AgentStatusIndicator'
 import { AgentStatusMachine, WaitingPingGate, type AgentStatus } from './agentStatus'
+import {
+  initialUnreadMarkers,
+  notePanelViewed,
+  notePresenceFlip,
+  noteStatusTransition,
+  unreadVisible,
+  forgetPanel,
+  type UnreadMarkers,
+} from './unreadMarkers'
 import { type NotificationTarget } from './notificationRouting'
 import { isAiCliProcess } from './aiCli'
 import { SettingsDialog } from './SettingsDialog'
@@ -480,9 +489,14 @@ type PanelSurfacesProps = {
   // the tab, so each closes its PTY and boots a fresh shell — "restart this
   // terminal pane(-s) completely" from the tab context menu.
   restartToken?: number
+  // Unread markers (#56, v2.0.0): the host decides per pane (it owns the
+  // marked record, the statuses and the viewed answer — `focused &&
+  // activePanelId === p.id` here); an unread pane wears a RING. This is not
+  // a status chip: chips stay on the workspace rows (#37 rule).
+  isPanelUnread: (panelId: string) => boolean
 }
 
-function PanelSurfaces({ workspaceId, workspaceName, tabId, layout, activePanelId, focused, firstLeafId, panels, zoomedPanelId, onToggleZoom, onResize, onResizeEnd, onClose, onFocusPanel, onPanelActivity, onPanelCompletion, onPanelViewportResize, onPanelUserInput, onPanelOpened, statuses, statusEnabled, shell, restartToken }: PanelSurfacesProps) {
+function PanelSurfaces({ workspaceId, workspaceName, tabId, layout, activePanelId, focused, firstLeafId, panels, zoomedPanelId, onToggleZoom, onResize, onResizeEnd, onClose, onFocusPanel, onPanelActivity, onPanelCompletion, onPanelViewportResize, onPanelUserInput, onPanelOpened, statuses, statusEnabled, shell, restartToken, isPanelUnread }: PanelSurfacesProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
 
@@ -558,11 +572,16 @@ function PanelSurfaces({ workspaceId, workspaceName, tabId, layout, activePanelI
         // streams keep running; the reveal re-fits via ResizeObserver).
         const zoomed = zoomedPanelId === p.id
         const covered = zoomedPanelId != null && !zoomed
+        const panelUnread = isPanelUnread(p.id)
         const classes = [
           'surface',
           activePanelId === p.id ? 'is-active' : '',
           zoomed ? 'is-zoomed' : '',
           covered ? 'is-hidden' : '',
+          // Unread ring (#56): an agent finished in this pane while nobody
+          // was looking at it. The viewed pane can never wear it — the mark
+          // clears on view before it could render.
+          panelUnread ? 'is-unread' : '',
         ]
           .filter(Boolean)
           .join(' ')
@@ -3304,6 +3323,25 @@ export function WorkspaceShell() {
   // Counts 500ms ticks so the presence poll fires every 4th one (~2s).
   const presenceTickCount = useRef(0)
   const [statuses, setStatuses] = useState<Record<string, AgentStatus>>({})
+  // --- Unread markers (v2.0.0 / #56, plan F1) --------------------------------
+  //
+  // The pure model in unreadMarkers.ts, fed by the SAME signals the machines
+  // consume: status transitions (already diffed — per-chunk calls never
+  // reach the state update), real presence flips, and the "viewed" inputs
+  // (focus / typing / activation). Window focus is not an input anywhere —
+  // an alt-tab can never clear a marker (PRD assumption).
+  const [unread, setUnread] = useState<UnreadMarkers>(initialUnreadMarkers)
+  const unreadRef = useRef(unread)
+  unreadRef.current = unread
+  // "Currently viewed" = the focused panel of the ACTIVE tab of the ACTIVE
+  // workspace — the panel that visibly owns the keyboard (activePanelOf's
+  // first-panel fallback covers the boot state). Only this panel may never
+  // carry a marker; background tabs / other workspaces are unviewed no
+  // matter what the OS window is doing.
+  const isViewedPanel = useCallback((panelId: string): boolean => {
+    const s = stateRef.current
+    return s.activeId != null && activePanelOf(s, s.activeId) === panelId
+  }, [])
   const applySignal = useCallback(
     (
       panelId: string,
@@ -3318,6 +3356,7 @@ export function WorkspaceShell() {
       }
       const before = machine.status
       const now = performance.now()
+      let presenceFlipped = false
       if (signal === 'activity') machine.onActivity(now, value as number)
       else if (signal === 'completion') machine.onCompletion(now)
       else if (signal === 'resize') machine.onRedraw(now)
@@ -3327,6 +3366,7 @@ export function WorkspaceShell() {
         // exited or a fresh one appeared): the poll repeats "still present"
         // every ~2s and those answers must not re-arm (the ~10s ping spam).
         if (machine.onPresence(now, value === true)) {
+          presenceFlipped = true
           waitingPingGate.current.onPresenceChanged(panelId)
         }
       }
@@ -3334,9 +3374,24 @@ export function WorkspaceShell() {
       const after = machine.status
       if (after !== before) {
         setStatuses((prev) => ({ ...prev, [panelId]: after }))
+        // The unread layer sees the SAME transition, with the viewed answer
+        // computed NOW (a completion landing on the panel the user is
+        // looking at never marks — F1's transition table).
+        setUnread((m) =>
+          noteStatusTransition(m, panelId, after, isViewedPanel(panelId), now),
+        )
+      }
+      if (presenceFlipped) {
+        setUnread((m) => notePresenceFlip(m, panelId, now))
+      }
+      // Focus and typing are the USER's "I am looking at this" gestures —
+      // both clear the panel's marker outright (the machine's own NA-clearing
+      // stays the sole clearer of chips; markers layer above it).
+      if (signal === 'focus' || signal === 'input') {
+        setUnread((m) => notePanelViewed(m, panelId))
       }
     },
-    [],
+    [isViewedPanel],
   )
   const notePanelActivity = useCallback(
     (panelId: string, bytes: number) => applySignal(panelId, 'activity', bytes),
@@ -3491,6 +3546,18 @@ export function WorkspaceShell() {
     }
   }, [state.activeId, applySignal])
 
+  // Viewing clears markers (#56): whenever the rendered active panel changes
+  // — workspace switch, tab switch, panel focus — the panel that BECAME the
+  // viewed one drops its marker. This is the structural twin of the explicit
+  // focus/input clears in applySignal: it also covers activations that fire
+  // no per-panel signal, and is idempotent for the unchanged case.
+  const viewedPanelId =
+    state.activeId != null ? activePanelOf(state, state.activeId) : null
+  useEffect(() => {
+    if (viewedPanelId == null) return
+    setUnread((m) => notePanelViewed(m, viewedPanelId))
+  }, [viewedPanelId])
+
   // Quiet-check tick (working -> idle once output goes silent) plus pruning of
   // machines whose panel no longer exists in any open workspace (closing a
   // panel or workspace must not leak its machine). One interval for every
@@ -3514,6 +3581,9 @@ export function WorkspaceShell() {
         if (!live.has(panelId)) {
           machines.delete(panelId)
           waitingPingGate.current.forget(panelId)
+          // The unread records die with the panel too (PTY lifetime — plan
+          // decision 3): a closed panel can never sit marked forever.
+          setUnread((m) => forgetPanel(m, panelId))
           changed = true
           continue
         }
@@ -4126,6 +4196,20 @@ export function WorkspaceShell() {
                             />
                           )}
                         <span className="workspace-name">{entry.workspace.name}</span>
+                        {/* Unread badge (#56): a dot on the row while any of
+                            the workspace's panels waits unread — the same
+                            pure conjunction the pane ring and the tab badge
+                            render from. A badge, NOT a status chip: chips
+                            keep their own block below. */}
+                        {panelIdsOf(state, entry.workspace.id).some((pid) =>
+                          unreadVisible(unread, pid, statuses[pid], viewedPanelId === pid),
+                        ) && (
+                          <span
+                            className="row-unread-badge"
+                            data-testid={`row-unread-${entry.workspace.id}`}
+                            title="Unread agent activity"
+                          />
+                        )}
                       </div>
                       {/* Chip ownership (HITL round 2): when folder lines are
                           on, the chips live INSIDE those lines — the classic
@@ -4361,6 +4445,14 @@ export function WorkspaceShell() {
                     const only = (ws.tabs ?? []).length <= 1
                     const editing = editingTab?.wsId === ws.id && editingTab.tabId === tab.id
                     const label = tab.name ?? `Tab ${i + 1}`
+                    // Tab unread badge (#56): any of the tab's panes is
+                    // unread — the mark, the live needs-attention status and
+                    // the not-viewed answer all read from the same pure rule
+                    // the pane ring uses. A badge, NOT a status chip (the
+                    // chips stay on the workspace rows, #37 rule).
+                    const tabUnread = leafIds(tab.layout).some((pid) =>
+                      unreadVisible(unread, pid, statuses[pid], tabActive && ws.id === state.activeId && activePanelOf(state, ws.id) === pid),
+                    )
                     return (
                       <div
                         key={tab.id}
@@ -4526,6 +4618,17 @@ export function WorkspaceShell() {
                         ) : (
                           <>
                             <span className="tab-name">{label}</span>
+                            {/* Unread badge (#56): a dot after the name while
+                                any pane of this tab waits unread — clears the
+                                moment the panel is viewed (F1's model). */}
+                            {tabUnread && (
+                              <span
+                                className="tab-unread-badge"
+                                data-testid={`tab-unread-${tab.id}`}
+                                aria-label={`${label} has unread agent activity`}
+                                title="Unread agent activity"
+                              />
+                            )}
                             {/* Git branches (#41, HITL rework 2026-08-27):
                                 ONE per panel of this tab — a split shows as
                                 many as its splits — and the FOCUSED panel's
@@ -4713,6 +4816,17 @@ export function WorkspaceShell() {
                         statuses={statuses}
                         statusEnabled={settings.agentStatusEnabled}
                         restartToken={restartTokens[tab.id] ?? 0}
+                        // Unread ring (#56): viewed = the focused pane of the
+                        // ACTIVE tab of the ACTIVE workspace — exactly this
+                        // surface's own two props.
+                        isPanelUnread={(panelId) =>
+                          unreadVisible(
+                            unread,
+                            panelId,
+                            statuses[panelId],
+                            isActive && activePanelOf(state, ws.id) === panelId,
+                          )
+                        }
                       />
                     </div>
                   ))}

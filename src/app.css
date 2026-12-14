@@ -982,6 +982,28 @@ body.is-dragging * {
   flex-shrink: 0;
 }
 
+/* Unread badges (#56, v2.0.0): a small accent dot marking unread agent
+   activity — after a tab's name, and on the workspace row's name line.
+   A badge, deliberately NOT a status chip: the chips stay in their own
+   block on the row (#37 rule), these only say "something you have not
+   seen happened here". */
+.tab-unread-badge,
+.row-unread-badge {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.tab-unread-badge {
+  margin-left: 2px;
+}
+
+.row-unread-badge {
+  margin-left: 6px;
+}
+
 /* Inline rename input inside a tab (double-click or the tab menu): a slim
    variant of .text-input sized to the tab, so the bar does not jump. The
    one selectable element in the bar — its text must stay editable. */
@@ -1063,6 +1085,17 @@ body.is-dragging * {
 .panel-surfaces .surface.is-active {
   outline: 2px solid var(--accent-line);
   outline-offset: -2px;
+}
+
+/* Unread ring (#56, v2.0.0): a panel that entered needs-attention while
+   nobody viewed it wears a dashed ring — visually distinct from the solid
+   focus ring, gone the moment the panel is viewed. Dashed + a soft glow so
+   an ACTIVE pane that somehow carries a stale mark still reads "attention",
+   not "focused". */
+.panel-surfaces .surface.is-unread {
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+  box-shadow: inset 0 0 18px rgba(106, 160, 255, 0.12);
 }
 
 .panel-surfaces .surface > :first-child {
