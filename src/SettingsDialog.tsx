@@ -58,6 +58,18 @@ export function formatSessionClock(unixSecs: number): string {
   return `${two(d.getHours())}:${two(d.getMinutes())}`
 }
 
+// The Agents View placements (#135, v2.0.0) — the same three values the
+// settings schema carries, in picker order. "off" first: it is the default
+// and the label says what it means (the sidebar unchanged).
+const AGENTS_PLACEMENT_OPTIONS: Array<{
+  value: Settings['agentsViewPlacement']
+  label: string
+}> = [
+  { value: 'off', label: 'Off — sidebar unchanged' },
+  { value: 'docked', label: 'Docked split in Local' },
+  { value: 'separate', label: 'Separate Agents tab' },
+]
+
 // Seconds → a compact ticking countdown ("1h 24m 05s", "4m 05s", "45s").
 export function formatSessionCountdown(secs: number): string {
   const s = Math.max(0, Math.floor(secs))
@@ -436,6 +448,45 @@ export function SettingsDialog({
     return () => window.removeEventListener('pointerdown', close)
   }, [shellPickerOpen])
 
+  // The Agents View placement picker (#135, v2.0.0): the same fixed-dropdown
+  // interaction as the shell picker — three options, one choice.
+  const [placementOpen, setPlacementOpen] = useState(false)
+  const [placementPos, setPlacementPos] = useState({ top: 0, left: 0, maxWidth: 360 })
+  const placementRef = useRef<HTMLDivElement | null>(null)
+  const placementAnchor = useRef<DOMRect | null>(null)
+  const placementMenuRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!placementOpen) return
+    const close = (e: PointerEvent) => {
+      if (
+        placementRef.current != null &&
+        e.target instanceof Node &&
+        placementRef.current.contains(e.target)
+      ) {
+        return
+      }
+      setPlacementOpen(false)
+    }
+    window.addEventListener('pointerdown', close)
+    return () => window.removeEventListener('pointerdown', close)
+  }, [placementOpen])
+  // The same below/above flip: a short menu near the card's bottom must open
+  // upward, never past the window edge.
+  useLayoutEffect(() => {
+    if (!placementOpen) return
+    const a = placementAnchor.current
+    const menu = placementMenuRef.current
+    if (a == null || menu == null) return
+    const h = menu.offsetHeight
+    const below = window.innerHeight - a.bottom - 4
+    const above = a.top - 4
+    let top = a.bottom + 4
+    if (h > below && (h <= above || above >= below)) {
+      top = Math.max(4, a.top - h - 4)
+    }
+    setPlacementPos((p) => (p.top === top ? p : { ...p, top }))
+  })
+
   // Reset arming (#74): the first click ARMS (label changes to the confirm
   // question), only the second fires the reset. Two deliberate clicks — a
   // stray press can never wipe the store.
@@ -469,6 +520,12 @@ export function SettingsDialog({
   const currentShell =
     shellOptions.find((o) => o.value === (settings.defaultShell ?? null)) ?? shellOptions[0]
   const currentShellLabel = currentShell?.label ?? 'Auto'
+
+  // The Agents View picker's button label — the chosen option's text, "Off"
+  // never silently missing (the default is a real choice, not an absence).
+  const placementLabel =
+    AGENTS_PLACEMENT_OPTIONS.find((o) => o.value === settings.agentsViewPlacement)?.label ??
+    AGENTS_PLACEMENT_OPTIONS[0].label
 
   // Flip (fix round 3, 2026-09-11 — replaces the shrink/scroll attempt): the
   // menu opens BELOW the button by default, but never past the umux window's
@@ -583,6 +640,71 @@ export function SettingsDialog({
           testId="toggle-show-tab-folders"
           onToggle={(next) => onChange({ showTabFolders: next })}
         />
+
+        {/* Agents View placement (#135, v2.0.0): ONE choice — off (the
+            default; the sidebar behaves exactly as before), a docked split
+            at the bottom of the Local view, or a separate [Agents] switcher
+            tab. Reports UPWARD through the usual onChange round-trip, so it
+            takes effect immediately — no restart. */}
+        <div className="settings-row">
+          <div className="settings-row__text">
+            <span className="settings-row__label">Agents View</span>
+            <span className="settings-row__description">
+              Where running local agents are listed.
+            </span>
+          </div>
+          <div className="settings-import" ref={placementRef}>
+            <button
+              type="button"
+              className="btn-primary"
+              data-testid="agents-placement-picker"
+              aria-label="Agents View placement"
+              aria-haspopup="menu"
+              aria-expanded={placementOpen}
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect()
+                placementAnchor.current = r
+                setPlacementPos({
+                  top: r.bottom + 4,
+                  left: r.left,
+                  maxWidth: Math.min(360, window.innerWidth - r.left - 8),
+                })
+                setPlacementOpen((o) => !o)
+              }}
+            >
+              {placementLabel}
+            </button>
+            {placementOpen && (
+              <div
+                ref={placementMenuRef}
+                className="create-dropdown settings-placement-dropdown"
+                role="menu"
+                data-testid="agents-placement-menu"
+                style={{
+                  top: placementPos.top,
+                  left: placementPos.left,
+                  maxWidth: placementPos.maxWidth,
+                }}
+              >
+                {AGENTS_PLACEMENT_OPTIONS.map((o) => (
+                  <button
+                    key={o.value}
+                    className="menu-item"
+                    role="menuitem"
+                    data-testid={`agents-placement-${o.value}`}
+                    title={o.label}
+                    onClick={() => {
+                      setPlacementOpen(false)
+                      onChange({ agentsViewPlacement: o.value })
+                    }}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
 
         {/* Launch mode (#78, v1.9.0 F1): what plain `umux` opens — this app
             ("gui", the default) or umux Terminal ("tui"). The key is the SAME

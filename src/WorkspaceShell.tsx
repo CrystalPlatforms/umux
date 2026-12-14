@@ -118,6 +118,12 @@ import { NotificationMuteButton } from './NotificationMuteButton'
 import { AgentStatusIndicator } from './AgentStatusIndicator'
 import { AgentStatusMachine, WaitingPingGate, type AgentStatus } from './agentStatus'
 import {
+  emptyAgentsView,
+  reconcileAgentsView,
+  type AgentViewRow,
+  type AgentsViewRuntime,
+} from './agentsView'
+import {
   initialUnreadMarkers,
   notePanelViewed,
   notePresenceFlip,
@@ -129,11 +135,6 @@ import {
 } from './unreadMarkers'
 import { type NotificationTarget } from './notificationRouting'
 import { aiCliNameOf } from './aiCli'
-import {
-  emptyAgentsView,
-  reconcileAgentsView,
-  type AgentsViewRuntime,
-} from './agentsView'
 import { SettingsDialog } from './SettingsDialog'
 import { CloseConfirmDialog } from './CloseConfirmDialog'
 import {
@@ -689,6 +690,51 @@ function PanelCloseButton({ onClose, short }: PanelCloseButtonProps) {
 
 type PanelZoomButtonProps = { zoomed: boolean; short: string; onToggle: () => void }
 
+/// The Agents View rows (v2.0.0 / #128/#129, plan F5) — shared by BOTH
+/// placements (the docked section and the separate switcher view). Each row
+/// renders F3's model: status chip + tab name (+ the workspace name when the
+/// rows span workspaces) + folder tail; the whole row CLICKS through F2's
+/// navigator (expand → switch → activate → focus), which also clears the
+/// panel's unread marker. An unread row wears the underline — the same
+/// conjunction the pane ring and tab badge render from. NO empty state: an
+/// empty Agents View renders nothing but its header (the callers decide).
+function AgentsRowList({
+  rows,
+  spanWorkspaces,
+  onJump,
+  testPrefix,
+}: {
+  rows: AgentViewRow[]
+  spanWorkspaces: boolean
+  onJump: (panelId: string) => void
+  testPrefix: string
+}) {
+  return (
+    <ul className="agents-rows" data-testid={`${testPrefix}-rows`}>
+      {rows.map((row) => (
+        <li key={row.panelId}>
+          <button
+            type="button"
+            className={`agents-row${row.unread ? ' is-unread' : ''}`}
+            data-testid={`${testPrefix}-row-${row.panelId}`}
+            title={row.folder ?? row.workspace}
+            onClick={() => onJump(row.panelId)}
+          >
+            <AgentStatusIndicator status={row.status} />
+            {spanWorkspaces && (
+              <span className="agents-row__workspace">{row.workspace}</span>
+            )}
+            <span className="agents-row__tab">{row.tab}</span>
+            {row.folder != null && (
+              <span className="agents-row__folder">{formatFolderTail(row.folder)}</span>
+            )}
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 /// The per-pane zoom toggle (#40 / story 48): expands THIS panel to fill the
 /// tab and — zoomed — offers the reverse. Toggles the exact same state the
 /// Ctrl+Shift+Z shortcut does.
@@ -876,6 +922,70 @@ export function WorkspaceShell() {
       e.currentTarget.releasePointerCapture(e.pointerId)
     } catch {
       // The capture may already be gone (pointerup outside) — nothing to do.
+    }
+  }
+
+  // --- Docked Agents View split (#128/#129/#135, v2.0.0 / plan F5) ----------
+  //
+  // The docked section sits at the bottom of the Local view behind a
+  // VERTICAL (up-down) drag-resizable split — the sidebar's horizontal edge
+  // drag is the pattern, rotated: the handle is the section's top edge, and
+  // dragging up GROWS the section. The height persists through
+  // `agentsViewSplitHeight` (the sidebarWidth precedent: local state during
+  // the drag, one settings write on release, load_settings seeds it back).
+  // The AGENTS header line itself never resizes — only the rows body does,
+  // so the header stays visible at any height (AC's "sensible minimum").
+  const [agentsExpanded, setAgentsExpanded] = useState(false)
+  const [agentsSplitHeight, setAgentsSplitHeight] = useState<number | null>(null)
+  const [resizingAgentsDock, setResizingAgentsDock] = useState(false)
+  const agentsDockDragRef = useRef<{ startY: number; startHeight: number } | null>(null)
+  // The drag's LIVE height, read on release (same discipline as
+  // sidebarLiveWidthRef — React batching must not lose the last move).
+  const agentsDockLiveHeightRef = useRef<number | null>(null)
+  const AGENTS_DOCK_MIN_HEIGHT = 40
+  const AGENTS_DOCK_DEFAULT_HEIGHT = 180
+  const agentsDockMaxHeight = () =>
+    Math.max(AGENTS_DOCK_MIN_HEIGHT, Math.floor(window.innerHeight * 0.6))
+  const appliedAgentsDockHeight = Math.min(
+    Math.max(agentsSplitHeight ?? AGENTS_DOCK_DEFAULT_HEIGHT, AGENTS_DOCK_MIN_HEIGHT),
+    agentsDockMaxHeight(),
+  )
+  const onAgentsDockResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    agentsDockDragRef.current = {
+      startY: e.clientY,
+      startHeight: appliedAgentsDockHeight,
+    }
+    agentsDockLiveHeightRef.current = null
+    setResizingAgentsDock(true)
+  }
+  const onAgentsDockResizeMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = agentsDockDragRef.current
+    if (drag == null) return
+    // Dragging UP grows the section. Rounded to whole px — the Rust u32
+    // settings field rejects floats (the sidebar width's 2026-09-16 bug).
+    const next = Math.round(
+      Math.min(
+        Math.max(drag.startHeight - (e.clientY - drag.startY), AGENTS_DOCK_MIN_HEIGHT),
+        agentsDockMaxHeight(),
+      ),
+    )
+    agentsDockLiveHeightRef.current = next
+    setAgentsSplitHeight(next)
+  }
+  const onAgentsDockResizeEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (agentsDockDragRef.current == null) return
+    agentsDockDragRef.current = null
+    const height = agentsDockLiveHeightRef.current
+    agentsDockLiveHeightRef.current = null
+    setResizingAgentsDock(false)
+    if (height != null) applySettings({ agentsViewSplitHeight: height })
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    } catch {
+      // Pointerup may land outside — nothing to do.
     }
   }
 
@@ -1871,6 +1981,12 @@ export function WorkspaceShell() {
   useEffect(() => {
     setSidebarWidth(settings.sidebarWidth)
   }, [settings.sidebarWidth])
+
+  // The docked Agents View split seeds from the same settings fetch (F5):
+  // null = the CSS default height.
+  useEffect(() => {
+    setAgentsSplitHeight(settings.agentsViewSplitHeight)
+  }, [settings.agentsViewSplitHeight])
 
   // Ref-stable applySettings for DEFERRED saves: a timeout closure must
   // merge into the LATEST settings, never the render that scheduled it (a
@@ -3688,6 +3804,10 @@ export function WorkspaceShell() {
     )
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state, statuses, presence, unread, viewedPanelId, settings.sessionRestoreEnabled])
+  // Rows spanning more than one workspace show WHICH workspace each row
+  // sits in (F5's rendering rule); a single-workspace set drops the column.
+  const agentsSpanWorkspaces =
+    new Set(agentsView.rows.map((r) => r.workspaceId)).size > 1
 
   // Quiet-check tick (working -> idle once output goes silent) plus pruning of
   // machines whose panel no longer exists in any open workspace (closing a
@@ -4615,13 +4735,85 @@ export function WorkspaceShell() {
             />
           )}
         </ul>
+        {/* Docked Agents View (#128/#129/#135, v2.0.0 / plan F5): a section
+            at the bottom of the Local view. NO placement off — this whole
+            block only mounts when the setting says docked, so the default
+            sidebar stays byte-identical. The dark AGENTS header is collapsed
+            by default; its chevron (+count) appears only while agents RUN,
+            and an empty section is just the header line — no EmptyState
+            anywhere. The top edge is the vertical drag-resizable split; its
+            height persists through agentsViewSplitHeight. */}
+        {settings.agentsViewPlacement === 'docked' && (
+          <div
+            className={`agents-dock${resizingAgentsDock ? ' is-resizing' : ''}`}
+            data-testid="agents-dock"
+          >
+            <div
+              className="agents-dock-resizer"
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="Resize Agents View"
+              title="Drag to resize the Agents View"
+              data-testid="agents-dock-resizer"
+              onPointerDown={onAgentsDockResizeStart}
+              onPointerMove={onAgentsDockResizeMove}
+              onPointerUp={onAgentsDockResizeEnd}
+              onPointerCancel={onAgentsDockResizeEnd}
+            />
+            <button
+              type="button"
+              className="agents-header"
+              data-testid="agents-header"
+              aria-expanded={agentsExpanded && agentsView.rows.length > 0}
+              onClick={() => {
+                // An empty section toggles nothing — the header line alone
+                // is the whole story then.
+                if (agentsView.rows.length > 0) setAgentsExpanded((v) => !v)
+              }}
+            >
+              <span className="agents-header__title">AGENTS</span>
+              {agentsView.rows.length > 0 && (
+                <>
+                  <span className="agents-header__count">{agentsView.rows.length}</span>
+                  <ChevronDownIcon
+                    className={`agents-header__chevron${agentsExpanded ? ' is-open' : ''}`}
+                  />
+                </>
+              )}
+            </button>
+            {agentsExpanded && agentsView.rows.length > 0 && (
+              <div
+                className="agents-dock-body"
+                style={{ height: appliedAgentsDockHeight }}
+              >
+                <AgentsRowList
+                  rows={agentsView.rows}
+                  spanWorkspaces={agentsSpanWorkspaces}
+                  onJump={jumpToPanel}
+                  testPrefix="agents-dock"
+                />
+              </div>
+            )}
+          </div>
+        )}
           </>
         )}
-        {/* The Agents view (#128/#135) renders here in the "separate"
-            placement — the tab only exists in that mode. The rows land with
-            the Agents View UI issue. */}
+        {/* The separate Agents view (#128/#135): a full view behind the
+            [Agents] switcher tab (the tab only exists in this placement).
+            The same rows the docked section renders — F3's model through the
+            shared row list — and the same no-empty-state rule: an empty
+            view is just the empty container. */}
         {sidebarView === 'agents' && (
-          <div className="sidebar-view" data-testid="agents-view" />
+          <div className="sidebar-view agents-separate" data-testid="agents-view">
+            {agentsView.rows.length > 0 && (
+              <AgentsRowList
+                rows={agentsView.rows}
+                spanWorkspaces={agentsSpanWorkspaces}
+                onJump={jumpToPanel}
+                testPrefix="agents-view"
+              />
+            )}
+          </div>
         )}
         {/* SSH (#130, carve decision 1): a coming-soon placeholder naming
             v2.5.0 — plain text, NO interactive dead-ends (nothing to click,
