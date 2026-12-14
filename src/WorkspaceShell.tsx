@@ -15,7 +15,7 @@
 
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
+import { emit, listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 // #107 / story 16: the app's own version API — the Settings updater row
 // reads the INSTALLED version from here, never a hardcoded string.
@@ -154,6 +154,7 @@ import {
 import { isWindowsPlatform } from './importWizard'
 import { applyBranchAnswers, branchDirsByTab, branchQueryDirs } from './tabBranch'
 import { tabFolderLines, formatFolderTail } from './tabFolders'
+import type { LivebarRowData } from './livebarSegments'
 import { formatPorts, localPtyIds, unionPorts } from './tabPorts'
 import {
   defaultUpdaterApi,
@@ -1754,6 +1755,8 @@ export function WorkspaceShell() {
   // signature skips the round-trip entirely. A failed call only logs: a
   // missing label beats a broken sidebar (the row stays clean).
   const [branchLabels, setBranchLabels] = useState<Record<string, string>>({})
+  const branchLabelsRef = useRef(branchLabels)
+  branchLabelsRef.current = branchLabels
   const dirsSigRef = useRef('')
   useEffect(() => {
     const dirs = branchQueryDirs(state, settingsRef.current.sessionRestoreEnabled)
@@ -3808,6 +3811,84 @@ export function WorkspaceShell() {
   // sits in (F5's rendering rule); a single-workspace set drops the column.
   const agentsSpanWorkspaces =
     new Set(agentsView.rows.map((r) => r.workspaceId)).size > 1
+
+  // --- Livebar feeds (v2.0.0 / #181–#183, plan F6) ---------------------------
+  //
+  // The livebar is a SEPARATE WINDOW — it cannot read this component's
+  // state, so the shell pushes the RAW row data (the F3 model + the git
+  // branch cache resolved per panel) and the ONE segment config; the page
+  // renders through the shared pure renderer and mirrors the cells into the
+  // tray menu (decision 8: one config drives panel + menu + preview). A 2s
+  // heartbeat keeps a freshly-opened panel fed even when nothing changes.
+  const pushLivebarRows = useCallback(() => {
+    if (!settingsRef.current.livebar.enabled) return
+    const dirs = branchDirsByTab(stateRef.current, settingsRef.current.sessionRestoreEnabled)
+    const now = performance.now()
+    const rows: LivebarRowData[] = agentsViewRef.current.rows.map((r) => {
+      const dir = (dirs[r.tabId] ?? []).find((e) => e.panelId === r.panelId)?.dir ?? null
+      return {
+        panelId: r.panelId,
+        status: r.status,
+        agentType: r.agentType,
+        workspace: r.workspace,
+        tab: r.tab,
+        folder: r.folder,
+        // The cached branch label (the tabBranch seam — async, cached, never
+        // under the PTY lock); null = no repository, the segment hides.
+        branch: dir != null ? (branchLabelsRef.current[dir] ?? null) : null,
+        worktree: null,
+        unread: r.unread,
+        detectedAt: r.detectedAt,
+        now,
+      }
+    })
+    void emit('livebar_rows', {
+      rows,
+      segments: settingsRef.current.livebar.segments,
+    })
+  }, [])
+  useEffect(() => {
+    if (!settings.livebar.enabled) return
+    pushLivebarRows()
+    const timer = window.setInterval(pushLivebarRows, 2000)
+    return () => window.clearInterval(timer)
+  }, [settings.livebar.enabled, settings.livebar.segments, agentsView, pushLivebarRows])
+
+  // The tray menu / livebar row click (B2's `livebar_menu_click`): an agent
+  // item OPENS the main window first (show + focus — the window may be
+  // closed; the webview keeps running hidden, so this listener still fires),
+  // then lands on the agent through F2's navigator (which clears the
+  // unread marker). "Open Livebar" shows the panel near the cursor (the
+  // backend command repositions). Reads through jumpToPanelRef so the
+  // mount-time listener never goes stale.
+  useEffect(() => {
+    let cancelled = false
+    let unlisten: (() => void) | undefined
+    listen<{ kind?: string; panelId?: string }>('livebar_menu_click', (event) => {
+      const p = event.payload ?? {}
+      if (p.kind === 'agent' && typeof p.panelId === 'string' && p.panelId !== '') {
+        const win = getCurrentWindow()
+        void win
+          .show()
+          .then(() => win.setFocus())
+          .catch((e) => console.error('livebar jump show failed:', e))
+        jumpToPanelRef.current(p.panelId)
+      } else if (p.kind === 'open') {
+        void invoke('livebar_show_panel').catch((e) =>
+          console.error('livebar_show_panel failed:', e),
+        )
+      }
+    })
+      .then((un) => {
+        if (cancelled) un()
+        else unlisten = un
+      })
+      .catch((e) => console.error('livebar_menu_click listener failed:', e))
+    return () => {
+      cancelled = true
+      unlisten?.()
+    }
+  }, [])
 
   // Quiet-check tick (working -> idle once output goes silent) plus pruning of
   // machines whose panel no longer exists in any open workspace (closing a

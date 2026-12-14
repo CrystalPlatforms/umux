@@ -1,0 +1,137 @@
+// livebarEntry — glue for the umux Livebar panel window (v2.0.0 / #181–#183).
+//
+// The frameless livebar window (Rust: livebar.rs) loads this page ONCE at
+// its first show. The page's whole job:
+//   - receive the main window's `livebar_rows` pushes (raw row data + the
+//     ONE segment config) and render them through the shared controller
+//     (livebar.ts → livebarSegments.ts, decision 8's single renderer);
+//   - mirror the rows + config into the native tray menu (`livebar_update`,
+//     B2's command — the Rust side coalesces bursts);
+//   - a row click emits the SAME payload a tray-menu agent item emits
+//     (`livebar_menu_click` { kind: 'agent', panelId }), then hides the
+//     panel — the main window's single listener opens itself if closed and
+//     lands on the agent (F2's navigator);
+//   - Esc and an outside click (window blur) close the panel
+//     (`livebar_hide_panel`);
+//   - a 1s local tick keeps `time-running` live without a round-trip.
+//
+// NOT tested here (unit suite): this file is the thin DOM/Tauri adapter —
+// the decisions live in livebar.ts and are tested there.
+
+import { emit, listen } from '@tauri-apps/api/event'
+import { invoke } from '@tauri-apps/api/core'
+import { LivebarPanel, type RenderedLivebarRow } from './livebar'
+import type { LivebarRowData } from './livebarSegments'
+
+const listEl = document.getElementById('livebar-rows') as HTMLElement
+
+const controller = new LivebarPanel({
+  render(rows) {
+    renderRows(rows)
+  },
+  pushToMenu(rows, segments) {
+    void invoke('livebar_update', { rows, segments }).catch((e) =>
+      console.error('livebar_update failed:', e),
+    )
+  },
+})
+
+// Draw the full row list (the controller always hands the complete set).
+function renderRows(rows: RenderedLivebarRow[]): void {
+  listEl.textContent = ''
+  for (const row of rows) {
+    const li = document.createElement('li')
+    li.className = row.unread ? 'livebar-row is-unread' : 'livebar-row'
+    li.dataset.panelId = row.id
+    li.setAttribute('role', 'button')
+    li.tabIndex = 0
+    let visible = 0
+    for (const cell of row.cells) {
+      // Blank cells render nothing (no folder / no git / the unread marker
+      // segment) — the same rule the menu label's join applies.
+      if (cell.text === '') continue
+      visible += 1
+      const span = document.createElement('span')
+      span.className = `livebar-cell livebar-cell--${cell.segment}`
+      span.textContent = cell.text
+      li.appendChild(span)
+    }
+    // A row whose config yields nothing still gets a label (the menu falls
+    // back to "Agent" — the panel mirrors with a bare word).
+    if (visible === 0) {
+      const span = document.createElement('span')
+      span.className = 'livebar-cell'
+      span.textContent = 'Agent'
+      li.appendChild(span)
+    }
+    listEl.appendChild(li)
+  }
+}
+
+// Validate + apply one push (our own main window's shape; junk never
+// crashes the panel).
+function applyPayload(payload: unknown): void {
+  if (typeof payload !== 'object' || payload == null) return
+  const p = payload as { rows?: unknown; segments?: unknown }
+  if (!Array.isArray(p.rows) || !Array.isArray(p.segments)) return
+  const rows: LivebarRowData[] = []
+  for (const raw of p.rows) {
+    if (typeof raw !== 'object' || raw == null) continue
+    const r = raw as Partial<LivebarRowData>
+    if (typeof r.panelId !== 'string' || r.panelId === '') continue
+    rows.push({
+      panelId: r.panelId,
+      status: r.status === 'working' || r.status === 'needs-attention' ? r.status : 'idle',
+      agentType: typeof r.agentType === 'string' ? r.agentType : null,
+      workspace: typeof r.workspace === 'string' ? r.workspace : '',
+      tab: typeof r.tab === 'string' ? r.tab : '',
+      folder: typeof r.folder === 'string' ? r.folder : null,
+      branch: typeof r.branch === 'string' ? r.branch : null,
+      worktree: typeof r.worktree === 'string' ? r.worktree : null,
+      unread: r.unread === true,
+      detectedAt: typeof r.detectedAt === 'number' ? r.detectedAt : 0,
+      now: typeof r.now === 'number' ? r.now : 0,
+    })
+  }
+  const segments = p.segments.filter((s): s is string => typeof s === 'string')
+  if (segments.length === 0) return
+  controller.update(rows, segments, performance.now())
+}
+
+void listen<unknown>('livebar_rows', (event) => {
+  applyPayload(event.payload)
+})
+
+// A tray-menu agent item click reaches the panel too (Rust emits globally):
+// the main window handles the jump — this side only closes the popover.
+void listen<{ kind?: string }>('livebar_menu_click', (event) => {
+  if (event.payload?.kind === 'agent') void invoke('livebar_hide_panel')
+})
+
+// A row click = the menu item's payload out, then close. The main window's
+// listener opens itself first if it was closed, then lands on the agent.
+listEl.addEventListener('click', (e) => {
+  const row = (e.target as HTMLElement).closest('.livebar-row')
+  const panelId = row?.getAttribute('data-panel-id')
+  if (panelId == null || panelId === '') return
+  void emit('livebar_menu_click', { kind: 'agent', panelId })
+  void invoke('livebar_hide_panel')
+})
+
+// Esc closes (F6's AC). The frameless window holds focus while shown, so a
+// plain window keydown sees it.
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return
+  void invoke('livebar_hide_panel')
+})
+
+// An outside click closes: the window loses focus (blur) — the popover
+// convention. Hiding an already-hidden panel is a harmless Rust no-op.
+window.addEventListener('blur', () => {
+  void invoke('livebar_hide_panel')
+})
+
+// The local timer tick: `time-running` stays live between pushes.
+window.setInterval(() => {
+  controller.tick(performance.now())
+}, 1000)

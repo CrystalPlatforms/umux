@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>umux Livebar</title>
+    <!--
+      umux Livebar panel (v2.0.0, #181–#183): a static, dependency-free page
+      the frameless livebar window loads (the notification-banner precedent —
+      small on purpose, its logic lives in src/livebar.ts + src/livebarEntry.ts).
+      One row per running agent, rendered through the SHARED segment renderer
+      (livebarSegments.ts) from the ONE segment config; a row click sends the
+      same payload a tray-menu agent item does (`livebar_menu_click`), so the
+      main window's single listener lands on the agent — opening it first if
+      closed. Esc and an outside click (blur) close the panel. The unread
+      segment renders as the whole-row underline while the agent waits
+      unviewed; it drops on view (the main window clears the marker).
+      Spring press feedback is the standing rule (#101).
+    -->
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: #111317;
+        overflow: hidden;
+        user-select: none;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+          Helvetica, Arial, sans-serif;
+        color: #e6e9ef;
+      }
+      #livebar-rows {
+        margin: 0;
+        padding: 4px;
+        list-style: none;
+        height: 100%;
+        overflow-y: auto;
+        box-sizing: border-box;
+      }
+      /* One agent row. Clicking lands in that panel (the main window opens
+         first if it was closed); Esc / outside click close the panel. */
+      .livebar-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 10px;
+        font-size: 12px;
+        color: #9aa0a6;
+        border-radius: 6px;
+        border-bottom: 2px solid transparent;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .livebar-row:hover {
+        background: #1f232c;
+        color: #e6e9ef;
+      }
+      .livebar-row:active {
+        transform: scale(0.97);
+      }
+      /* The unread underline (the whole-row rule): while the agent waits and
+         nobody has viewed it. The accent matches the app's (#6aa0ff). */
+      .livebar-row.is-unread {
+        border-bottom-color: #6aa0ff;
+      }
+      .livebar-cell {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      /* The status cell reads slightly stronger; a waiting agent's cell
+         takes the accent so the row scans like the sidebar chips do. */
+      .livebar-cell--agent-status {
+        color: #c9cdd6;
+        font-weight: 600;
+      }
+      .livebar-row.is-unread .livebar-cell--agent-status {
+        color: #6aa0ff;
+      }
+      .livebar-cell--workspace {
+        color: #e6e9ef;
+      }
+      .livebar-cell--folder,
+      .livebar-cell--tab {
+        color: #9aa0a6;
+      }
+      .livebar-cell--agent-type,
+      .livebar-cell--git-branch,
+      .livebar-cell--worktree {
+        color: #8b93a4;
+      }
+      .livebar-cell--time-running {
+        margin-left: auto;
+        flex: none;
+        color: #5b6373;
+        font-variant-numeric: tabular-nums;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .livebar-row:active {
+          transform: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <ul id="livebar-rows"></ul>
+    <script type="module" src="/src/livebarEntry.ts"></script>
+  </body>
+</html>

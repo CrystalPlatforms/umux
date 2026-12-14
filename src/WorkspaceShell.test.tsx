@@ -59,14 +59,17 @@ vi.mock('@tauri-apps/plugin-opener', () => ({
 // Boundary: Tauri events. We capture the `config_fallback` handler so a test
 // can fire it and assert the UI surfaces a non-silent warning (Phase 18 / #19,
 // AC3), and the `pty_cwd` handler for the shell-announced cwd reports
-// (quickupdate 2026-09-13, the Windows live-folder fix). Other events are not
-// used by WorkspaceShell today.
+// (quickupdate 2026-09-13, the Windows live-folder fix). `emit` is the
+// Livebar feed's outbound half (v2.0.0 / #181–#183): the shell pushes raw
+// row data to the livebar window; the mock records the emissions so tests
+// can assert what went out.
 let configFallbackHandler:
   | ((e: { payload: { message: string } }) => void)
   | null = null
 let ptyCwdHandler:
   | ((e: { payload: { id: number; cwd: string } }) => void)
   | null = null
+const emitMock = vi.fn()
 vi.mock('@tauri-apps/api/event', () => ({
   listen: (
     name: string,
@@ -77,6 +80,7 @@ vi.mock('@tauri-apps/api/event', () => ({
       ptyCwdHandler = handler as unknown as typeof ptyCwdHandler
     return Promise.resolve(() => {})
   },
+  emit: (...args: unknown[]) => Promise.resolve(emitMock(...args)),
 }))
 
 // Boundary: native window controls. `closeRequested` captures the handler
