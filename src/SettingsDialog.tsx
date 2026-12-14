@@ -353,12 +353,12 @@ export function SettingsDialog({
   exportStatus?: { kind: 'busy' | 'info' | 'error'; text: string } | null
 }) {
   // The sub-views (2026-10-02 rework, Adam): 'main' is the regular settings
-  // page; 'storestation', 'core' and 'reset' are the dedicated screens the
-  // entry buttons open — each REPLACES the whole settings page. Local
-  // presentational state only — WorkspaceShell renders this dialog
+  // page; 'storestation', 'core', 'livebar' and 'reset' are the dedicated
+  // screens the entry buttons open — each REPLACES the whole settings page.
+  // Local presentational state only — WorkspaceShell renders this dialog
   // conditionally, so every fresh open starts on 'main'.
   const [view, setView] =
-    useState<'main' | 'storestation' | 'core' | 'core-lid-help' | 'reset'>('main')
+    useState<'main' | 'storestation' | 'core' | 'core-lid-help' | 'reset' | 'livebar'>('main')
 
   // The Windows lid caveat (#95): when the daemon HOLDS the block, its
   // instruction is the long lid how-to — the Core screen shows a short note
@@ -670,7 +670,9 @@ export function SettingsDialog({
                   ? 'umux Core'
                   : view === 'reset'
                     ? 'Reset umux'
-                    : 'Settings'}
+                    : view === 'livebar'
+                      ? 'umux Livebar'
+                      : 'Settings'}
           </span>
           <button
             type="button"
@@ -900,126 +902,6 @@ export function SettingsDialog({
           </div>
         </div>
 
-        {/* umux Livebar (v2.0.0, #177–#184): present by default —
-            enabled:true is the recorded PO exception to off-by-default. The
-            switch gates the tray icon (the backend's create/remove lifecycle
-            reads the SAME setting on save); the configurator produces the
-            ordered segments; the preview renders SAMPLE data through the
-            shared renderer — the panel, the tray menu and this preview all
-            draw from one config. */}
-        <SettingsToggle
-          label="umux Livebar (system tray icon)"
-          checked={settings.livebar.enabled}
-          testId="toggle-livebar"
-          onToggle={(next) =>
-            onChange({ livebar: { ...settings.livebar, enabled: next } })
-          }
-        />
-        {settings.livebar.enabled && (
-          <>
-            <div className="settings-row">
-              <div className="settings-row__text">
-                <span className="settings-row__label">Agent row segments</span>
-                <span className="settings-row__description">
-                  Drag to reorder the agent row; add from the pool; at least
-                  one stays. The panel, the tray menu and the preview all
-                  follow this order.
-                </span>
-              </div>
-            </div>
-            <div className="livebar-configurator" data-testid="livebar-configurator">
-              <ul
-                className={`livebar-config-list${segDrag != null ? ' is-dragging' : ''}`}
-                data-testid="livebar-config-list"
-                ref={segListRef}
-              >
-                {configuredSegments.map((seg, i) => (
-                  <li
-                    key={seg}
-                    className={`livebar-config-item${
-                      segDrag != null && segDrag.current === i ? ' is-dragged' : ''
-                    }`}
-                    data-testid={`livebar-config-${seg}`}
-                    onPointerDown={startSegDrag(i)}
-                  >
-                    <span className="livebar-config-grip" aria-hidden="true">
-                      ⋮⋮
-                    </span>
-                    <span className="livebar-config-name">
-                      {livebarSegmentLabel(seg)}
-                    </span>
-                    <button
-                      type="button"
-                      className="icon-btn livebar-config-remove"
-                      aria-label={`Remove ${livebarSegmentLabel(seg)}`}
-                      title={
-                        configuredSegments.length <= 1
-                          ? 'The row needs at least one segment'
-                          : `Remove ${livebarSegmentLabel(seg)}`
-                      }
-                      disabled={configuredSegments.length <= 1}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        applyLivebarSegments(removeLivebarSegment(settings.livebar.segments, seg))
-                      }}
-                    >
-                      <svg
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        aria-hidden="true"
-                      >
-                        <path d="M6 6l12 12M18 6L6 18" />
-                      </svg>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              {LIVEBAR_SEGMENTS.filter((s) => !configuredSegments.includes(s)).length > 0 && (
-                <div className="livebar-pool" data-testid="livebar-pool">
-                  {LIVEBAR_SEGMENTS.filter((s) => !configuredSegments.includes(s)).map(
-                    (s) => (
-                      <button
-                        key={s}
-                        type="button"
-                        className="livebar-pool-chip"
-                        data-testid={`livebar-pool-${s}`}
-                        onClick={() => applyLivebarSegments(addLivebarSegment(settings.livebar.segments, s))}
-                      >
-                        + {livebarSegmentLabel(s)}
-                      </button>
-                    ),
-                  )}
-                </div>
-              )}
-            </div>
-            <div className="settings-row">
-              <div className="settings-row__text">
-                <span className="settings-row__label">Preview</span>
-                <span className="settings-row__description">
-                  A sample agent row, rendered by the same code as the panel.
-                </span>
-              </div>
-            </div>
-            <div className="livebar-preview" data-testid="livebar-preview">
-              {previewVisible.length > 0 ? (
-                previewVisible.map((c) => (
-                  <span
-                    key={c.segment}
-                    className={`livebar-preview-cell livebar-preview-cell--${c.segment}`}
-                  >
-                    {c.text}
-                  </span>
-                ))
-              ) : (
-                <span className="livebar-preview-cell">Agent</span>
-              )}
-            </div>
-          </>
-        )}
-
         {/* App updates (issue #66): check on demand + one-click install.
             Both buttons live in the same right-hand slot as the Import
             button; the busy states (checking/downloading) disable them so
@@ -1215,6 +1097,25 @@ export function SettingsDialog({
             onClick={() => setView('core')}
           >
             {macosCore ? 'umux Core Session' : 'umux Core (Always-On)'}
+          </button>
+        )}
+
+        {/* umux Livebar (v2.0.0, #177–#184): the third entry button, the same
+            full-width plain-text pattern. The switch, the drag&drop
+            configurator and the live preview live on the dedicated screen
+            (PO 2026-12-14, #154 — nothing inline on the main page anymore);
+            enabled:true stays the recorded PO exception to off-by-default,
+            and the switch gates the tray icon through the backend's
+            create/remove lifecycle on save. */}
+        {view === 'main' && (
+          <button
+            type="button"
+            className="settings-nav-entry"
+            data-testid="livebar-open"
+            aria-label="umux Livebar"
+            onClick={() => setView('livebar')}
+          >
+            umux Livebar
           </button>
         )}
 
@@ -1534,6 +1435,138 @@ export function SettingsDialog({
                 </button>
               </div>
             </div>
+          </>
+        )}
+
+        {/* The Livebar view itself (v2.0.0, #154; PO 2026-12-14): the whole
+            former inline section moved here 1:1 — the switch, the drag&drop
+            segment configurator and the live preview row — navigated exactly
+            like Storestation/Core: the entry button opens it, Back or
+            Escape returns, the main settings page is fully replaced. One
+            config drives the panel, the tray menu and this preview (the
+            shared renderer draws all three). */}
+        {view === 'livebar' && (
+          <>
+            <button
+              type="button"
+              className="settings-nav-entry"
+              data-testid="settings-back"
+              onClick={() => setView('main')}
+            >
+              ← Back
+            </button>
+            <SettingsToggle
+              label="umux Livebar (system tray icon)"
+              checked={settings.livebar.enabled}
+              testId="toggle-livebar"
+              onToggle={(next) =>
+                onChange({ livebar: { ...settings.livebar, enabled: next } })
+              }
+            />
+            {settings.livebar.enabled && (
+              <>
+                <div className="settings-row">
+                  <div className="settings-row__text">
+                    <span className="settings-row__label">Agent row segments</span>
+                    <span className="settings-row__description">
+                      Drag to reorder the agent row; add from the pool; at least
+                      one stays. The panel, the tray menu and the preview all
+                      follow this order.
+                    </span>
+                  </div>
+                </div>
+                <div className="livebar-configurator" data-testid="livebar-configurator">
+                  <ul
+                    className={`livebar-config-list${segDrag != null ? ' is-dragging' : ''}`}
+                    data-testid="livebar-config-list"
+                    ref={segListRef}
+                  >
+                    {configuredSegments.map((seg, i) => (
+                      <li
+                        key={seg}
+                        className={`livebar-config-item${
+                          segDrag != null && segDrag.current === i ? ' is-dragged' : ''
+                        }`}
+                        data-testid={`livebar-config-${seg}`}
+                        onPointerDown={startSegDrag(i)}
+                      >
+                        <span className="livebar-config-grip" aria-hidden="true">
+                          ⋮⋮
+                        </span>
+                        <span className="livebar-config-name">
+                          {livebarSegmentLabel(seg)}
+                        </span>
+                        <button
+                          type="button"
+                          className="icon-btn livebar-config-remove"
+                          aria-label={`Remove ${livebarSegmentLabel(seg)}`}
+                          title={
+                            configuredSegments.length <= 1
+                              ? 'The row needs at least one segment'
+                              : `Remove ${livebarSegmentLabel(seg)}`
+                          }
+                          disabled={configuredSegments.length <= 1}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            applyLivebarSegments(removeLivebarSegment(settings.livebar.segments, seg))
+                          }}
+                        >
+                          <svg
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            aria-hidden="true"
+                          >
+                            <path d="M6 6l12 12M18 6L6 18" />
+                          </svg>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  {LIVEBAR_SEGMENTS.filter((s) => !configuredSegments.includes(s)).length > 0 && (
+                    <div className="livebar-pool" data-testid="livebar-pool">
+                      {LIVEBAR_SEGMENTS.filter((s) => !configuredSegments.includes(s)).map(
+                        (s) => (
+                          <button
+                            key={s}
+                            type="button"
+                            className="livebar-pool-chip"
+                            data-testid={`livebar-pool-${s}`}
+                            onClick={() => applyLivebarSegments(addLivebarSegment(settings.livebar.segments, s))}
+                          >
+                            + {livebarSegmentLabel(s)}
+                          </button>
+                        ),
+                      )}
+                    </div>
+                  )}
+                </div>
+                <div className="settings-row">
+                  <div className="settings-row__text">
+                    <span className="settings-row__label">Preview</span>
+                    <span className="settings-row__description">
+                      A sample agent row, rendered by the same code as the panel.
+                    </span>
+                  </div>
+                </div>
+                <div className="livebar-preview" data-testid="livebar-preview">
+                  {previewVisible.length > 0 ? (
+                    previewVisible.map((c) => (
+                      <span
+                        key={c.segment}
+                        className={`livebar-preview-cell livebar-preview-cell--${c.segment}`}
+                      >
+                        {c.text}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="livebar-preview-cell">Agent</span>
+                  )}
+                </div>
+              </>
+            )}
           </>
         )}
 
