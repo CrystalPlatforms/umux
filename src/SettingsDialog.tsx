@@ -34,10 +34,17 @@
 // the toggle error render in the view — nothing is ever silent.
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { defaultSettings, type Settings } from './settings'
+import { defaultSettings, LIVEBAR_SEGMENTS, type Settings } from './settings'
 import { isMacosPlatform, isWindowsPlatform } from './importWizard'
 import { downloadProgressText, type UpdateState } from './updater'
 import { pickerOptions, type ShellEntry } from './shellDetector'
+import {
+  addLivebarSegment,
+  livebarSegmentLabel,
+  moveLivebarSegment,
+  removeLivebarSegment,
+} from './livebarConfig'
+import { renderLivebarCells, type LivebarRowData } from './livebarSegments'
 
 // The daemon's core.session object (#114), verbatim from the status
 // contract: absolute `endsAt` (unix seconds), the ended record riding for
@@ -69,6 +76,25 @@ const AGENTS_PLACEMENT_OPTIONS: Array<{
   { value: 'docked', label: 'Docked split in Local' },
   { value: 'separate', label: 'Separate Agents tab' },
 ]
+
+// The Livebar preview's sample row (v2.0.0 / issue 154): deterministic, so
+// the preview reads identically on every open — 14 minutes of "time running"
+// (detectedAt 0, now 840 000 ms on the same monotonic-scale sample). The
+// preview IS the panel's rendering: the same shared renderer the livebar
+// page uses, called with these sample inputs.
+const LIVEBAR_PREVIEW_ROW: LivebarRowData = {
+  panelId: 'preview',
+  status: 'working',
+  agentType: 'claude',
+  workspace: 'projekt',
+  tab: 'Terminal',
+  folder: '/home/adam/code/projekt',
+  branch: 'main',
+  worktree: null,
+  unread: false,
+  detectedAt: 0,
+  now: 840_000,
+}
 
 // Seconds → a compact ticking countdown ("1h 24m 05s", "4m 05s", "45s").
 export function formatSessionCountdown(secs: number): string {
@@ -487,6 +513,75 @@ export function SettingsDialog({
     setPlacementPos((p) => (p.top === top ? p : { ...p, top }))
   })
 
+  // --- Livebar segment configurator (v2.0.0 / issue 154) --------------------
+  //
+  // The drag&drop reorder is pointer-based (the sidebar rows' pattern,
+  // scaled down): press a row, move — the rows LIVE-reorder under the
+  // pointer — release commits ONE onChange. The draft lives in
+  // `segDrag` (render) + `segDragRef` (the event-time truth for the commit,
+  // same discipline as the shell's drag refs). The pure model refuses
+  // duplicates/unknowns/emptying (livebarConfig.ts); the buttons only feed
+  // it. One segment must always stay.
+  const [segDrag, setSegDrag] = useState<{ from: number; current: number } | null>(null)
+  const segDragRef = useRef<{ from: number; current: number } | null>(null)
+  const segListRef = useRef<HTMLUListElement | null>(null)
+  const applyLivebarSegments = (next: string[] | null) => {
+    if (next == null) return
+    onChange({ livebar: { ...settings.livebar, segments: next } })
+  }
+  const startSegDrag = (from: number) => (e: React.PointerEvent<HTMLLIElement>) => {
+    if (e.button !== 0 || settings.livebar.segments.length < 2) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    const drag = { from, current: from }
+    segDragRef.current = drag
+    setSegDrag(drag)
+    const onMove = (ev: PointerEvent) => {
+      const listEl = segListRef.current
+      if (listEl == null) return
+      const items = Array.from(listEl.querySelectorAll('.livebar-config-item'))
+      let to = items.length - 1
+      for (let i = 0; i < items.length; i++) {
+        const r = items[i].getBoundingClientRect()
+        if (ev.clientY < r.top + r.height / 2) {
+          to = i
+          break
+        }
+      }
+      const prev = segDragRef.current
+      if (prev != null && prev.current !== to) {
+        const next = { ...prev, current: to }
+        segDragRef.current = next
+        setSegDrag(next)
+      }
+    }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      const done = segDragRef.current
+      segDragRef.current = null
+      setSegDrag(null)
+      if (done != null && done.current !== done.from) {
+        applyLivebarSegments(
+          moveLivebarSegment(settings.livebar.segments, done.from, done.current),
+        )
+      }
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
+  // The rows on screen: the draft order while dragging, the persisted order
+  // otherwise.
+  const configuredSegments =
+    segDrag != null
+      ? (moveLivebarSegment(settings.livebar.segments, segDrag.from, segDrag.current) ??
+        settings.livebar.segments)
+      : settings.livebar.segments
+  // The preview row: the SAME shared renderer the livebar page calls, with
+  // the sample inputs — one config, three surfaces (the one-config AC).
+  const previewCells = renderLivebarCells(LIVEBAR_PREVIEW_ROW, settings.livebar.segments)
+  const previewVisible = previewCells.filter((c) => c.text !== '')
+
   // Reset arming (#74): the first click ARMS (label changes to the confirm
   // question), only the second fires the reset. Two deliberate clicks — a
   // stray press can never wipe the store.
@@ -799,6 +894,126 @@ export function SettingsDialog({
             )}
           </div>
         </div>
+
+        {/* umux Livebar (v2.0.0, #177–#184): present by default —
+            enabled:true is the recorded PO exception to off-by-default. The
+            switch gates the tray icon (the backend's create/remove lifecycle
+            reads the SAME setting on save); the configurator produces the
+            ordered segments; the preview renders SAMPLE data through the
+            shared renderer — the panel, the tray menu and this preview all
+            draw from one config. */}
+        <SettingsToggle
+          label="umux Livebar (system tray icon)"
+          checked={settings.livebar.enabled}
+          testId="toggle-livebar"
+          onToggle={(next) =>
+            onChange({ livebar: { ...settings.livebar, enabled: next } })
+          }
+        />
+        {settings.livebar.enabled && (
+          <>
+            <div className="settings-row">
+              <div className="settings-row__text">
+                <span className="settings-row__label">Agent row segments</span>
+                <span className="settings-row__description">
+                  Drag to reorder the agent row; add from the pool; at least
+                  one stays. The panel, the tray menu and the preview all
+                  follow this order.
+                </span>
+              </div>
+            </div>
+            <div className="livebar-configurator" data-testid="livebar-configurator">
+              <ul
+                className={`livebar-config-list${segDrag != null ? ' is-dragging' : ''}`}
+                data-testid="livebar-config-list"
+                ref={segListRef}
+              >
+                {configuredSegments.map((seg, i) => (
+                  <li
+                    key={seg}
+                    className={`livebar-config-item${
+                      segDrag != null && segDrag.current === i ? ' is-dragged' : ''
+                    }`}
+                    data-testid={`livebar-config-${seg}`}
+                    onPointerDown={startSegDrag(i)}
+                  >
+                    <span className="livebar-config-grip" aria-hidden="true">
+                      ⋮⋮
+                    </span>
+                    <span className="livebar-config-name">
+                      {livebarSegmentLabel(seg)}
+                    </span>
+                    <button
+                      type="button"
+                      className="icon-btn livebar-config-remove"
+                      aria-label={`Remove ${livebarSegmentLabel(seg)}`}
+                      title={
+                        configuredSegments.length <= 1
+                          ? 'The row needs at least one segment'
+                          : `Remove ${livebarSegmentLabel(seg)}`
+                      }
+                      disabled={configuredSegments.length <= 1}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        applyLivebarSegments(removeLivebarSegment(settings.livebar.segments, seg))
+                      }}
+                    >
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M6 6l12 12M18 6L6 18" />
+                      </svg>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {LIVEBAR_SEGMENTS.filter((s) => !configuredSegments.includes(s)).length > 0 && (
+                <div className="livebar-pool" data-testid="livebar-pool">
+                  {LIVEBAR_SEGMENTS.filter((s) => !configuredSegments.includes(s)).map(
+                    (s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        className="livebar-pool-chip"
+                        data-testid={`livebar-pool-${s}`}
+                        onClick={() => applyLivebarSegments(addLivebarSegment(settings.livebar.segments, s))}
+                      >
+                        + {livebarSegmentLabel(s)}
+                      </button>
+                    ),
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="settings-row">
+              <div className="settings-row__text">
+                <span className="settings-row__label">Preview</span>
+                <span className="settings-row__description">
+                  A sample agent row, rendered by the same code as the panel.
+                </span>
+              </div>
+            </div>
+            <div className="livebar-preview" data-testid="livebar-preview">
+              {previewVisible.length > 0 ? (
+                previewVisible.map((c) => (
+                  <span
+                    key={c.segment}
+                    className={`livebar-preview-cell livebar-preview-cell--${c.segment}`}
+                  >
+                    {c.text}
+                  </span>
+                ))
+              ) : (
+                <span className="livebar-preview-cell">Agent</span>
+              )}
+            </div>
+          </>
+        )}
 
         {/* App updates (issue #66): check on demand + one-click install.
             Both buttons live in the same right-hand slot as the Import

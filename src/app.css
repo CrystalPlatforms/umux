@@ -642,6 +642,148 @@ body {
   right: auto;
 }
 
+/* ---- Livebar configurator (v2.0.0 / issue 154) ----------------------------
+   The drag&drop segment list + the add-pool + the live preview row, inside
+   the Settings dialog. One config drives the panel rows, the tray menu
+   labels and this preview (the shared renderer renders all three). */
+
+.livebar-configurator {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+
+.livebar-config-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.livebar-config-list.is-dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.livebar-config-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-sidebar);
+  color: var(--text);
+  font-size: var(--text-sm);
+  cursor: grab;
+  touch-action: none;
+}
+
+.livebar-config-item.is-dragged {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.livebar-config-grip {
+  color: var(--text-faint);
+  letter-spacing: -2px;
+  flex: 0 0 auto;
+}
+
+.livebar-config-name {
+  flex: 1 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.livebar-config-remove {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+}
+
+.livebar-config-remove svg {
+  width: 11px;
+  height: 11px;
+}
+
+.livebar-config-remove:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.livebar-pool {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.livebar-pool-chip {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.1s ease, color 0.1s ease;
+}
+
+.livebar-pool-chip:hover {
+  background: var(--bg-sidebar-hover);
+  color: var(--text);
+}
+
+.livebar-pool-chip:active {
+  transform: scale(var(--press-scale));
+}
+
+/* The preview row: the panel's own rendering shape, at settings scale. The
+   terminal-dark background is the livebar page's own — the token here
+   mirrors it (the dependency-free page carries an inline palette). */
+.livebar-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  border-bottom: 2px solid transparent;
+  font-size: var(--text-xs);
+  color: var(--text-dim);
+  overflow: hidden;
+}
+
+.livebar-preview-cell {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.livebar-preview-cell--agent-status {
+  color: var(--text-soft);
+  font-weight: 600;
+}
+
+.livebar-preview-cell--workspace {
+  color: var(--text);
+}
+
+.livebar-preview-cell--time-running {
+  margin-left: auto;
+  flex: none;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
 .workspace-list {
   list-style: none;
   margin: 0;
