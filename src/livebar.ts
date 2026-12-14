@@ -44,20 +44,35 @@ export class LivebarPanel {
   private segments: string[] = []
   // The last payload handed to pushToMenu, as its wire JSON — the dedupe key.
   private lastMenuJson: string | null = null
+  // The DATA key (rows minus their per-push `now` stamp + the config): when
+  // only a heartbeat moved `now`, the menu payload renders at the SAME
+  // frozen moment, so an unchanged agent stream never churns the native
+  // menu — the mirror updates when the STREAM does, not per heartbeat.
+  private lastDataKey: string | null = null
+  private menuNow = 0
 
   constructor(hooks: LivebarHooks) {
     this.hooks = hooks
   }
 
   /// Fresh data from the main window (an agent transitioned, a row appeared,
-  /// the segment config changed). Renders AND re-mirrors the menu (unless
-  /// the resulting payload is byte-identical to the last push).
+  /// the segment config changed — or just a heartbeat that moved `now`).
+  /// Renders at `now` AND re-mirrors the menu (unless the resulting payload
+  /// is byte-identical to the last push — a heartbeat that changed nothing
+  /// is a no-op for the tray).
   update(rows: LivebarRowData[], segments: string[], now: number): void {
+    const dataKey = JSON.stringify([
+      rows.map((r) => ({ ...r, now: 0 })),
+      segments,
+    ])
+    if (dataKey !== this.lastDataKey) {
+      this.lastDataKey = dataKey
+      this.menuNow = now
+    }
     this.rows = rows
     this.segments = segments
-    const rendered = this.renderRows(now)
-    this.hooks.render(rendered)
-    this.pushMenu(rendered, segments)
+    this.hooks.render(this.renderRows(now))
+    this.pushMenu(segments)
   }
 
   /// The local second-tick: re-render ONLY (the clock moved; the row data
@@ -78,11 +93,15 @@ export class LivebarPanel {
     }))
   }
 
-  private pushMenu(rendered: RenderedLivebarRow[], segments: string[]): void {
-    const payload: LivebarMenuRow[] = rendered.map((r) => ({
-      id: r.id,
-      unread: r.unread,
-      cells: r.cells,
+  /// The menu payload renders at the FROZEN `menuNow` (the last real data
+  /// change): identical heartbeats then produce an identical wire JSON and
+  /// the dedupe below keeps the native menu quiet. The panel is the ticking
+  /// surface; the menu is the snapshot mirror.
+  private pushMenu(segments: string[]): void {
+    const payload: LivebarMenuRow[] = this.rows.map((row) => ({
+      id: row.panelId,
+      unread: row.unread,
+      cells: renderLivebarCells({ ...row, now: this.menuNow }, this.segments),
     }))
     const json = JSON.stringify({ rows: payload, segments })
     if (json === this.lastMenuJson) return

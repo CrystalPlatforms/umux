@@ -11,8 +11,9 @@
 // cells when drawing and the menu label skips them when joining, which is
 // exactly the "hidden without git" rule.
 //
-// `now`/`detectedAt` share the host's monotonic clock (performance.now
-// origin), so the page can re-tick `time-running` locally every second
+// `now`/`detectedAt` are EPOCH ms (Date.now): the livebar is a separate
+// webview with its own performance clock, and only the wall clock is shared
+// between the windows. The page re-ticks `time-running` locally every second
 // without a round-trip.
 
 import type { AgentStatus } from './agentStatus'
@@ -41,9 +42,14 @@ export type LivebarRowData = {
   worktree: string | null
   /// The rendered unread state (mark + needs-attention + not viewed).
   unread: boolean
-  /// When the row appeared (the host's clock) — `time-running`'s origin.
+  /// When the row appeared, in EPOCH ms (Date.now) — `time-running`'s
+  /// origin. Epoch, not performance-origin: the livebar is a SEPARATE
+  /// webview with its own performance clock, and only the wall clock is
+  /// shared between the two windows.
   detectedAt: number
-  /// The render moment (same clock as detectedAt).
+  /// The render moment (epoch ms, same clock as detectedAt). The page
+  /// renders with its own Date.now(), so a heartbeat push carries a fresh
+  /// stamp without changing any row's meaning.
   now: number
 }
 

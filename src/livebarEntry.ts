@@ -95,7 +95,7 @@ function applyPayload(payload: unknown): void {
   }
   const segments = p.segments.filter((s): s is string => typeof s === 'string')
   if (segments.length === 0) return
-  controller.update(rows, segments, performance.now())
+  controller.update(rows, segments, Date.now())
 }
 
 void listen<unknown>('livebar_rows', (event) => {
@@ -133,5 +133,5 @@ window.addEventListener('blur', () => {
 
 // The local timer tick: `time-running` stays live between pushes.
 window.setInterval(() => {
-  controller.tick(performance.now())
+  controller.tick(Date.now())
 }, 1000)

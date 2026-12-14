@@ -3823,7 +3823,11 @@ export function WorkspaceShell() {
   const pushLivebarRows = useCallback(() => {
     if (!settingsRef.current.livebar.enabled) return
     const dirs = branchDirsByTab(stateRef.current, settingsRef.current.sessionRestoreEnabled)
-    const now = performance.now()
+    // The livebar is a SEPARATE webview with its own performance clock, so
+    // detection times cross the bridge as EPOCH ms (Date.now — the only
+    // clock both windows share): detectedAt(perf) → epoch.
+    const perfNow = performance.now()
+    const epochNow = Date.now()
     const rows: LivebarRowData[] = agentsViewRef.current.rows.map((r) => {
       const dir = (dirs[r.tabId] ?? []).find((e) => e.panelId === r.panelId)?.dir ?? null
       return {
@@ -3838,8 +3842,8 @@ export function WorkspaceShell() {
         branch: dir != null ? (branchLabelsRef.current[dir] ?? null) : null,
         worktree: null,
         unread: r.unread,
-        detectedAt: r.detectedAt,
-        now,
+        detectedAt: epochNow - Math.max(0, perfNow - r.detectedAt),
+        now: epochNow,
       }
     })
     void emit('livebar_rows', {
