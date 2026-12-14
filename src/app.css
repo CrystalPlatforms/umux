@@ -614,6 +614,19 @@ body {
   flex: 1;
 }
 
+/* Row affordances in the separate view (#152, PO 2026-12-14): the SAME
+   hover wash, text brightening and press feedback the docked list's rows
+   carry — spelled out for THIS list so the two placements can never drift
+   apart, whatever lands in the stylesheet later. */
+.agents-separate .agents-row:hover {
+  background: var(--bg-sidebar-hover);
+  color: var(--text);
+}
+
+.agents-separate .agents-row:active {
+  transform: scale(var(--press-scale));
+}
+
 /* ---- Livebar configurator (v2.0.0 / issue 154) ----------------------------
    The drag&drop segment list + the add-pool + the live preview row, inside
    the Settings dialog. One config drives the panel rows, the tray menu
