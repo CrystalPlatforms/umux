@@ -475,7 +475,9 @@ export function SettingsDialog({
   }, [shellPickerOpen])
 
   // The Agents View placement picker (#135, v2.0.0): the same fixed-dropdown
-  // interaction as the shell picker — three options, one choice.
+  // interaction as the shell picker — three options, one choice — down to
+  // the same classes (#152, PO 2026-12-14): .shell-picker-button on the
+  // anchor, .settings-shell-dropdown on the menu.
   const [placementOpen, setPlacementOpen] = useState(false)
   const [placementPos, setPlacementPos] = useState({ top: 0, left: 0, maxWidth: 360 })
   const placementRef = useRef<HTMLDivElement | null>(null)
@@ -739,8 +741,11 @@ export function SettingsDialog({
         {/* Agents View placement (#135, v2.0.0): ONE choice — off (the
             default; the sidebar behaves exactly as before), a docked split
             at the bottom of the Local view, or a separate [Agents] switcher
-            tab. Reports UPWARD through the usual onChange round-trip, so it
-            takes effect immediately — no restart. */}
+            tab. The control IS the Default-shell picker (#152, PO
+            2026-12-14): the same press-styled .shell-picker-button, the same
+            fixed .settings-shell-dropdown menu and the same on-screen cap —
+            one pattern, two rows. Reports UPWARD through the usual onChange
+            round-trip, so it takes effect immediately — no restart. */}
         <div className="settings-row">
           <div className="settings-row__text">
             <span className="settings-row__label">Agents View</span>
@@ -751,7 +756,7 @@ export function SettingsDialog({
           <div className="settings-import" ref={placementRef}>
             <button
               type="button"
-              className="btn-primary"
+              className="btn-primary shell-picker-button"
               data-testid="agents-placement-picker"
               aria-label="Agents View placement"
               aria-haspopup="menu"
@@ -762,7 +767,7 @@ export function SettingsDialog({
                 setPlacementPos({
                   top: r.bottom + 4,
                   left: r.left,
-                  maxWidth: Math.min(360, window.innerWidth - r.left - 8),
+                  maxWidth: Math.min(480, window.innerWidth - r.left - 8),
                 })
                 setPlacementOpen((o) => !o)
               }}
@@ -772,7 +777,7 @@ export function SettingsDialog({
             {placementOpen && (
               <div
                 ref={placementMenuRef}
-                className="create-dropdown settings-placement-dropdown"
+                className="create-dropdown settings-shell-dropdown"
                 role="menu"
                 data-testid="agents-placement-menu"
                 style={{

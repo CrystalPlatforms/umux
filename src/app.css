@@ -614,13 +614,6 @@ body {
   flex: 1;
 }
 
-/* The placement picker's fixed dropdown (issue 135): escapes the settings
-   card's overflow clip, same as the shell picker's menu. */
-.settings-placement-dropdown {
-  position: fixed;
-  right: auto;
-}
-
 /* ---- Livebar configurator (v2.0.0 / issue 154) ----------------------------
    The drag&drop segment list + the add-pool + the live preview row, inside
    the Settings dialog. One config drives the panel rows, the tray menu
