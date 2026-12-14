@@ -99,6 +99,11 @@ vi.mock('@xterm/xterm', () => ({
     // The renderer installs a key handler for the Ctrl+Shift+C copy shortcut
     // (Phase 19). A noop keeps the mount path from throwing in jsdom.
     attachCustomKeyEventHandler() {}
+    // The keyboard-handoff effect pulls focus into the terminal through a
+    // requestAnimationFrame (issue 151 rerun): the REAL Terminal has focus();
+    // without a noop here the rAF callback throws after the test moved on —
+    // an uncaught exception Vitest reports (exit 1, false-positive failures).
+    focus() {}
     getSelection() {
       return ''
     }
