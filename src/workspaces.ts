@@ -1624,6 +1624,82 @@ export function panelLocationOf(
   return null
 }
 
+// --- Jump-to-panel navigation (#57, v2.0.0 / plan F2) ------------------------
+//
+// The shared "land on this panel" routine everything in v2.0.0 reuses: the
+// unread shortcut, the Agents View rows, the Livebar. A PURE function over
+// WorkspaceState returns the ORDERED action list to reach the panel; the
+// shell implements each action (the sidebar already knows how to do each
+// individually — this composes them) and then clears the panel's unread
+// marker (viewing it).
+
+/// One step toward a panel. `open-workspace` covers both "not the active
+/// workspace" and "active but closed" (openWorkspace activates AND ensures
+/// open — the same path a sidebar row click takes).
+export type JumpAction =
+  | { kind: 'expand-group'; groupId: string }
+  | { kind: 'open-workspace'; workspaceId: string }
+  | { kind: 'activate-tab'; workspaceId: string; tabId: string }
+  | { kind: 'focus-panel'; workspaceId: string; panelId: string }
+
+/// The ordered actions to land on `panelId`: expand every COLLAPSED ancestor
+/// group (outermost first, so each level's row is visible when the next
+/// expand happens), activate + open the workspace, activate its tab, focus
+/// the panel. An already-active panel yields an EMPTY list (a no-op jump);
+/// an unknown panel id yields null (nothing to navigate to).
+export function panelJumpActions(
+  state: WorkspaceState,
+  panelId: string,
+): JumpAction[] | null {
+  const loc = panelLocationOf(state, panelId)
+  if (loc == null) return null
+  const actions: JumpAction[] = []
+  // The ancestor chain, outermost first (#51 nesting) — every COLLAPSED one
+  // must expand or the workspace's row stays hidden mid-jump.
+  const ancestors: string[] = []
+  let cursor = parentOf(state, loc.workspaceId)
+  while (cursor != null) {
+    const group = state.groups.find((g) => g.id === cursor)
+    if (group == null) break
+    ancestors.unshift(group.id)
+    cursor = group.parentId ?? null
+  }
+  for (const groupId of ancestors) {
+    const group = state.groups.find((g) => g.id === groupId)
+    if (group?.collapsed === true) actions.push({ kind: 'expand-group', groupId })
+  }
+  const wsActive = state.activeId === loc.workspaceId
+  const wsOpen = state.openIds.includes(loc.workspaceId)
+  if (!wsActive || !wsOpen) {
+    actions.push({ kind: 'open-workspace', workspaceId: loc.workspaceId })
+  }
+  if (activeTabOf(state, loc.workspaceId)?.id !== loc.tabId) {
+    actions.push({ kind: 'activate-tab', workspaceId: loc.workspaceId, tabId: loc.tabId })
+  }
+  if (!wsActive || activePanelOf(state, loc.workspaceId) !== panelId) {
+    actions.push({ kind: 'focus-panel', workspaceId: loc.workspaceId, panelId })
+  }
+  return actions
+}
+
+/// Fold the jump's actions over the state — the exact same pure ops the UI's
+/// own gestures use (toggleCollapse / openWorkspace / switchTab / focusPanel),
+/// so a jump can never land anywhere a click could not. The target panel id
+/// rides inside the focus-panel action.
+export function applyJumpActions(
+  state: WorkspaceState,
+  actions: JumpAction[],
+): WorkspaceState {
+  let next = state
+  for (const action of actions) {
+    if (action.kind === 'expand-group') next = toggleCollapse(next, action.groupId)
+    else if (action.kind === 'open-workspace') next = openWorkspace(next, action.workspaceId)
+    else if (action.kind === 'activate-tab') next = switchTab(next, action.workspaceId, action.tabId)
+    else next = focusPanel(next, action.workspaceId, action.panelId)
+  }
+  return next
+}
+
 /// Record a snapshot cwd for leaf `panelId` (v0.2 Phase 5 / #29): upserts the
 /// panel's `workingDirectory` in its workspace's `panels` array, creating the
 /// entry when absent. The workspace is located by the LAYOUT TREE (the entry

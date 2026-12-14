@@ -64,6 +64,8 @@ import {
   setTabPinned,
   separateTab,
   activeTabOf,
+  panelJumpActions,
+  applyJumpActions,
   splitPanel,
   resizePanel,
   closePanel,
@@ -122,6 +124,7 @@ import {
   noteStatusTransition,
   unreadVisible,
   forgetPanel,
+  mostRecentUnread,
   type UnreadMarkers,
 } from './unreadMarkers'
 import { type NotificationTarget } from './notificationRouting'
@@ -2380,6 +2383,27 @@ export function WorkspaceShell() {
     return openWorkspace(state, ids[nextIdx])
   }
 
+  // Land on a panel (#57, v2.0.0 / plan F2): the shared navigation routine —
+  // expand collapsed groups, activate + open the workspace, activate the
+  // tab, focus the panel — composed by the pure navigator over the SAME ops
+  // the sidebar's own gestures use. Landing VIEWED the panel, so its unread
+  // marker clears (F1's model; the viewed-reconciliation effect would catch
+  // it one render later — this makes the clear immediate). Unknown panels
+  // navigate nowhere; an already-active panel is a no-op jump that still
+  // clears (the click that landed here counts as viewing).
+  const jumpToPanel = (panelId: string) => {
+    const actions = panelJumpActions(stateRef.current, panelId)
+    if (actions == null) return
+    if (actions.length > 0) {
+      persist(applyJumpActions(stateRef.current, actions))
+    }
+    setUnread((m) => notePanelViewed(m, panelId))
+  }
+  // Ref mirror for mount-time listeners (the Livebar menu-click path reads
+  // through this, same discipline as stateRef).
+  const jumpToPanelRef = useRef(jumpToPanel)
+  jumpToPanelRef.current = jumpToPanel
+
   const dispatchShortcut = (cmd: ReturnType<typeof matchShortcut>) => {
     if (cmd == null) return
     const activeId = state.activeId
@@ -2427,6 +2451,16 @@ export function WorkspaceShell() {
         // persist (no config write, nothing to save).
         if (activeId != null) setState(toggleZoom(stateRef.current, activeId))
         break
+      case 'jump-to-unread': {
+        // Ctrl+Shift+U (#57, v2.0.0): land on the MOST RECENTLY signaled
+        // unread panel. No unread panels → a silent no-op (no error UI).
+        // Landing clears that panel's marker, so the next press naturally
+        // cycles to the next-most-recent unread — the documented cycling
+        // falls straight out of the model, no extra state.
+        const target = mostRecentUnread(unreadRef.current)
+        if (target != null) jumpToPanel(target)
+        break
+      }
     }
   }
 
