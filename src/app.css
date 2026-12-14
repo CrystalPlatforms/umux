@@ -436,29 +436,6 @@ body {
   padding: 8px;
 }
 
-/* SSH coming-soon placeholder (v2.0.0 / issue 130): plain text, no dead-ends. */
-.ssh-view {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 6px;
-  padding: 16px;
-}
-
-.ssh-view__title {
-  font-weight: 700;
-  font-size: var(--text-md);
-  letter-spacing: 0.5px;
-  color: var(--text);
-}
-
-.ssh-view__text {
-  margin: 0;
-  font-size: var(--text-sm);
-  line-height: 1.5;
-  color: var(--text-dim);
-}
-
 /* ---- Agents View (v2.0.0 / issues 128, 129, 135) --------------------------
    Docked section at the bottom of the Local view (placement "docked") and
    the full view behind the [Agents] switcher tab (placement "separate").

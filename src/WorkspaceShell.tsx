@@ -380,9 +380,10 @@ function SettingsIcon({ className }: IconProps) {
 /// The sidebar view switcher's tabs (#130, v2.0.0). The keys double as the
 /// `switcherLabels` settings fields, so one lookup renders the (renameable)
 /// label for each. `agents` only appears as a tab while the Agents View
-/// placement is "separate" (#135); `ssh` always shows, with its coming-soon
-/// placeholder (plan carve decision 1 — v2.5.0 slots in without touching the
-/// switcher again).
+/// placement is "separate" (#135). `ssh` survives in the union ONLY as the
+/// settings label's key — the switcher renders no SSH tab (PO 2026-12-14:
+/// no coming-soon placeholders in the UI; v2.5.0 slots the view in without
+/// touching the switcher again).
 type SidebarView = 'local' | 'agents' | 'ssh'
 
 type MenuState = {
@@ -4234,13 +4235,13 @@ export function WorkspaceShell() {
             </div>
           </div>
 
-        {/* View switcher (#130, v2.0.0): [Local][Agents][SSH] above the
-            workspace list, below the app chrome. ALWAYS present — it carries
-            Local. The Agents tab exists only in the "separate" placement
-            (#135); SSH always shows its coming-soon placeholder (plan carve
-            decision 1 — v2.5.0 slots in without touching the switcher
-            again). Every label renames in place (double-click / context
-            menu) and persists through B1's switcherLabels. */}
+        {/* View switcher (#130, v2.0.0): [Local][Agents] above the workspace
+            list, below the app chrome. ALWAYS present — it carries Local. The
+            Agents tab exists only in the "separate" placement (#135). No SSH
+            tab: the PO removed the coming-soon placeholder (2026-12-14) —
+            v2.5.0 slots its tab in without touching the switcher again.
+            Every label renames in place (double-click / context menu) and
+            persists through B1's switcherLabels. */}
         <nav
           className="view-switcher"
           aria-label="Sidebar views"
@@ -4253,7 +4254,6 @@ export function WorkspaceShell() {
                 key: 'agents' as SidebarView,
                 visible: settings.agentsViewPlacement === 'separate',
               },
-              { key: 'ssh' as SidebarView, visible: true },
             ] as Array<{ key: SidebarView; visible: boolean }>
           )
             .filter((t) => t.visible)
@@ -4263,9 +4263,6 @@ export function WorkspaceShell() {
                 aria-pressed={sidebarView === t.key}
                 className={`view-tab${sidebarView === t.key ? ' is-active' : ''}`}
                 data-testid={`view-tab-${t.key}`}
-                title={
-                  t.key === 'ssh' ? 'SSH — arriving in umux v2.5.0' : undefined
-                }
                 onClick={() => setSidebarView(t.key)}
                 onDoubleClick={(e) => {
                   e.stopPropagation()
@@ -4900,18 +4897,8 @@ export function WorkspaceShell() {
             )}
           </div>
         )}
-        {/* SSH (#130, carve decision 1): a coming-soon placeholder naming
-            v2.5.0 — plain text, NO interactive dead-ends (nothing to click,
-            nothing to configure). */}
-        {sidebarView === 'ssh' && (
-          <div className="sidebar-view ssh-view" data-testid="ssh-view">
-            <div className="ssh-view__title">SSH</div>
-            <p className="ssh-view__text">
-              Remote machines arrive in umux v2.5.0 — this view stays a quiet
-              placeholder until then.
-            </p>
-          </div>
-        )}
+        {/* SSH (#151, PO 2026-12-14): nothing renders behind a removed
+            switcher tab — v2.5.0 adds the view together with its tab. */}
         </div>
       </aside>
 
