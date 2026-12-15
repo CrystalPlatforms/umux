@@ -580,6 +580,18 @@ body {
   border-bottom-color: var(--accent);
 }
 
+/* 152: the row of the panel being VIEWED right now — the shell's
+   viewedPanelId (the focused pane of the active tab of the active
+   workspace), the same state that highlights the active tab and pane.
+   Hover's stronger sibling (--bg-sidebar-active): the marker stays put
+   while you sweep the list, and hovering it adds only the cursor feedback.
+   Declared AFTER the hover rules so the active wash wins on equal
+   specificity. */
+.agents-row.is-active {
+  background: var(--bg-sidebar-active);
+  color: var(--text);
+}
+
 .agents-row__workspace {
   color: var(--text);
   white-space: nowrap;
@@ -625,6 +637,13 @@ body {
 
 .agents-separate .agents-row:active {
   transform: scale(var(--press-scale));
+}
+
+/* 152 spelled out for the separate view too, per that block's own rule:
+   the viewed panel's row carries the same active wash here. */
+.agents-separate .agents-row.is-active {
+  background: var(--bg-sidebar-active);
+  color: var(--text);
 }
 
 /* ---- Livebar configurator (v2.0.0 / issue 154) ----------------------------

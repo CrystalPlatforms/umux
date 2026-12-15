@@ -698,16 +698,21 @@ type PanelZoomButtonProps = { zoomed: boolean; short: string; onToggle: () => vo
 /// rows span workspaces) + folder tail; the whole row CLICKS through F2's
 /// navigator (expand → switch → activate → focus), which also clears the
 /// panel's unread marker. An unread row wears the underline — the same
-/// conjunction the pane ring and tab badge render from. NO empty state: an
-/// empty Agents View renders nothing but its header (the callers decide).
+/// conjunction the pane ring and tab badge render from. The row of the
+/// panel being VIEWED right now (#152) wears `is-active` — the same
+/// `viewedPanelId` (focused pane of the active tab of the active workspace)
+/// that highlights the active tab and pane. NO empty state: an empty Agents
+/// View renders nothing but its header (the callers decide).
 function AgentsRowList({
   rows,
   spanWorkspaces,
+  activePanelId,
   onJump,
   testPrefix,
 }: {
   rows: AgentViewRow[]
   spanWorkspaces: boolean
+  activePanelId: string | null
   onJump: (panelId: string) => void
   testPrefix: string
 }) {
@@ -717,7 +722,9 @@ function AgentsRowList({
         <li key={row.panelId}>
           <button
             type="button"
-            className={`agents-row${row.unread ? ' is-unread' : ''}`}
+            className={`agents-row${row.unread ? ' is-unread' : ''}${
+              row.panelId === activePanelId ? ' is-active' : ''
+            }`}
             data-testid={`${testPrefix}-row-${row.panelId}`}
             title={row.folder ?? row.workspace}
             onClick={() => onJump(row.panelId)}
@@ -4871,6 +4878,7 @@ export function WorkspaceShell() {
                 <AgentsRowList
                   rows={agentsView.rows}
                   spanWorkspaces={agentsSpanWorkspaces}
+                  activePanelId={viewedPanelId}
                   onJump={jumpToPanel}
                   testPrefix="agents-dock"
                 />
@@ -4891,6 +4899,7 @@ export function WorkspaceShell() {
               <AgentsRowList
                 rows={agentsView.rows}
                 spanWorkspaces={agentsSpanWorkspaces}
+                activePanelId={viewedPanelId}
                 onJump={jumpToPanel}
                 testPrefix="agents-view"
               />
