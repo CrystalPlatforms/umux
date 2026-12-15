@@ -86,6 +86,12 @@ windows-sys = { version = "0.61", features = [
 webview2-com = "0.38"
 windows = { version = "0.61", features = ["Win32_System_Com"] }
 
+# #147 (v2.0.0): promote the tray icon out of the taskbar's hidden-icons
+# chevron — flip IsPromoted=1 on the NotifyIconSettings key explorer keeps
+# for THIS exe, at every tray creation. Already in the tree transitively;
+# this makes it directly usable on Windows.
+winreg = "0.55"
+
 # The user's real login shell via getpwuid (macOS report 2026-09-07): a
 # GUI-launched app has no $SHELL in its environment, so the /bin/sh fallback
 # spawned sh instead of the user's zsh/bash — none of their shell config

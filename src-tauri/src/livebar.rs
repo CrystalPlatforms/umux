@@ -267,6 +267,133 @@ pub fn panel_origin(
     (x, y)
 }
 
+// --- Windows: promote the fresh tray icon out of the hidden chevron (#147) ------
+//
+// Windows parks a new tray icon under the taskbar's hidden-icons chevron
+// until it is promoted. Per-icon promotion lives in the registry at
+// HKCU\Control Panel\NotifyIconSettings\<key>\IsPromoted (REG_DWORD) — the
+// SAME flag the Settings > Personalization > Taskbar > Other system tray
+// icons toggle writes. The `<key>` name is a hash explorer computes from the
+// icon's registration — an explorer-internal format (verified 2026-12-15 on
+// the PO's machine: decimal u64 keys, NOT a hash of the path one could
+// reproduce), so umux does not try to recompute it: it finds the key(s)
+// explorer keeps for THIS exe by their `ExecutablePath` value and flips
+// IsPromoted to 1 right after the tray is created. On a first-ever run the
+// key may not exist yet (explorer writes it asynchronously once the icon
+// registers) — a bounded background retry bridges that gap.
+//
+// The rules the PO set:
+//   - promote ONLY at tray creation (an app start or a Settings toggle on);
+//     a manual demotion survives the running app and is re-promoted at the
+//     next start;
+//   - toggling the tray OFF never touches the key — de-promotion stays the
+//     user's choice;
+//   - any registry failure logs the manual instruction; the tray keeps
+//     working either way.
+
+/// The manual promotion path for a registry refusal (EN, like the app's
+/// other native chrome).
+#[cfg(target_os = "windows")]
+const PROMOTE_MANUAL: &str =
+    "pin it by hand: Settings > Personalization > Taskbar > Other system tray icons > umux ON";
+
+/// One promotion attempt: set IsPromoted=1 on every NotifyIconSettings key
+/// explorer keeps for `exe_path` (matched case-insensitively — Windows
+/// paths; every matching key, so a stale registration cannot shadow the
+/// live one). Ok(false) = no key for this exe yet.
+#[cfg(target_os = "windows")]
+fn promote_tray_once(exe_path: &str) -> std::io::Result<bool> {
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE};
+    use winreg::RegKey;
+
+    const SETTINGS_SUBKEY: &str = "Control Panel\\NotifyIconSettings";
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let root = hkcu.open_subkey_with_flags(SETTINGS_SUBKEY, KEY_READ)?;
+    let mut hits: Vec<String> = Vec::new();
+    for name in root.enum_keys() {
+        // A vanishing key or one without ExecutablePath is not an error —
+        // explorer owns this tree, just skip what it is mid-writing.
+        let name = match name {
+            Ok(n) => n,
+            Err(_) => continue,
+        };
+        let Ok(sub) = root.open_subkey_with_flags(&name, KEY_READ) else {
+            continue;
+        };
+        let Ok(path) = sub.get_value::<String, _>("ExecutablePath") else {
+            continue;
+        };
+        if path.eq_ignore_ascii_case(exe_path) {
+            hits.push(name);
+        }
+    }
+    if hits.is_empty() {
+        return Ok(false);
+    }
+    let root_w = hkcu.open_subkey_with_flags(SETTINGS_SUBKEY, KEY_SET_VALUE)?;
+    for name in &hits {
+        let Ok(key) = root_w.open_subkey_with_flags(name, KEY_SET_VALUE) else {
+            continue;
+        };
+        if let Err(e) = key.set_value("IsPromoted", &1u32) {
+            log::warn!("[livebar] could not set IsPromoted on {name}: {e} — {PROMOTE_MANUAL}");
+        }
+    }
+    Ok(true)
+}
+
+/// Promote THIS app's tray icon right after its creation (#147). One sync
+/// attempt first (the common case — the key persists across runs), then a
+/// bounded background retry for the first-ever registration whose key
+/// explorer has not written yet. Returns after the sync attempt either way;
+/// setup never blocks on explorer.
+#[cfg(target_os = "windows")]
+fn promote_tray_icon() {
+    const RETRIES: usize = 20;
+    const RETRY_EVERY: Duration = Duration::from_millis(500);
+    let exe = match std::env::current_exe() {
+        Ok(p) => p.to_string_lossy().into_owned(),
+        Err(e) => {
+            log::warn!("[livebar] tray promotion skipped, cannot resolve the exe path: {e} — {PROMOTE_MANUAL}");
+            return;
+        }
+    };
+    if promote_and_log(&exe) {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("livebar-promote".into())
+        .spawn(move || {
+            for _ in 0..RETRIES {
+                std::thread::sleep(RETRY_EVERY);
+                if promote_and_log(&exe) {
+                    return;
+                }
+            }
+            log::warn!("[livebar] no NotifyIconSettings key for {exe} yet — {PROMOTE_MANUAL}");
+        });
+    if let Err(e) = spawned {
+        log::warn!("[livebar] promotion retry thread refused: {e} — {PROMOTE_MANUAL}");
+    }
+}
+
+/// One attempt plus its outcome log. True = done (promoted, or a hard error
+/// that must not be retried); false = no key yet, keep waiting.
+#[cfg(target_os = "windows")]
+fn promote_and_log(exe_path: &str) -> bool {
+    match promote_tray_once(exe_path) {
+        Ok(true) => {
+            log::info!("[livebar] tray icon promoted to the taskbar (NotifyIconSettings\\IsPromoted=1 for {exe_path})");
+            true
+        }
+        Ok(false) => false,
+        Err(e) => {
+            log::warn!("[livebar] could not promote the tray icon (registry): {e} — {PROMOTE_MANUAL}");
+            true
+        }
+    }
+}
+
 // --- the app-facing half (tray, menu, panel lifecycle) -------------------------
 
 /// The managed livebar state: the update inbox and the ONE persistent menu
@@ -359,11 +486,15 @@ pub fn ensure_tray(app: &AppHandle) -> bool {
                 menu,
                 items: Vec::new(),
             });
-            // #147 diagnosis aid (PO 2026-12-14): creation is silent and
-            // Windows may tuck the fresh icon into the hidden overflow —
+            // #147 diagnosis aid (PO 2026-12-14): creation is silent —
             // one info line makes "is the icon there at all?" answerable
             // from the dev console alone.
-            log::info!("[livebar] tray icon created (id={TRAY_ID}) — left click opens the panel near the cursor, right click the menu; Windows may keep it under the taskbar's hidden-icons chevron at first");
+            log::info!("[livebar] tray icon created (id={TRAY_ID}) — left click opens the panel near the cursor, right click the menu");
+            // #147: Windows tucks a fresh tray icon into the hidden-icons
+            // chevron; promote our own icon out of it right here (Windows
+            // only — mac's menu bar and GNOME's top bar have no such gate).
+            #[cfg(target_os = "windows")]
+            promote_tray_icon();
             true
         }
         Err(e) => {
@@ -374,7 +505,9 @@ pub fn ensure_tray(app: &AppHandle) -> bool {
 }
 
 /// Remove the tray icon (the OFF half of the lifecycle) and drop the parked
-/// menu with it — nothing is left behind.
+/// menu with it — nothing is left behind. The Windows promotion key (#147)
+/// is deliberately NOT touched: de-promoting the icon stays the user's
+/// choice, made in the taskbar settings.
 pub fn remove_tray(app: &AppHandle) {
     if let Some(tray) = app.remove_tray_by_id(TRAY_ID) {
         drop(tray);
