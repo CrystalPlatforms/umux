@@ -669,11 +669,9 @@ body {
   display: flex;
   flex-direction: column;
   gap: 4px;
-}
-
-.livebar-config-list.is-dragging {
-  cursor: grabbing;
-  user-select: none;
+  /* The live insertion line anchors here (issue 154): same pattern as
+     .workspace-list. */
+  position: relative;
 }
 
 .livebar-config-item {
@@ -690,9 +688,10 @@ body {
   touch-action: none;
 }
 
+/* The dragged segment's carrier dims exactly like a dragged sidebar row
+   (issue 154): the ghost pill carries the label, the row shows the vacancy. */
 .livebar-config-item.is-dragged {
-  border-color: var(--accent-line);
-  background: var(--accent-soft);
+  opacity: 0.4;
 }
 
 .livebar-config-grip {

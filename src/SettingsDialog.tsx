@@ -45,6 +45,12 @@ import {
   removeLivebarSegment,
 } from './livebarConfig'
 import { renderLivebarCells, type LivebarRowData } from './livebarSegments'
+import {
+  computeSidebarDrop,
+  dropLineInList,
+  type SidebarDrop,
+  type SidebarRegion,
+} from './dragInsertion'
 
 // The daemon's core.session object (#114), verbatim from the status
 // contract: absolute `endsAt` (unix seconds), the ended record riding for
@@ -517,68 +523,145 @@ export function SettingsDialog({
 
   // --- Livebar segment configurator (v2.0.0 / issue 154) --------------------
   //
-  // The drag&drop reorder is pointer-based (the sidebar rows' pattern,
-  // scaled down): press a row, move — the rows LIVE-reorder under the
-  // pointer — release commits ONE onChange. The draft lives in
-  // `segDrag` (render) + `segDragRef` (the event-time truth for the commit,
-  // same discipline as the shell's drag refs). The pure model refuses
-  // duplicates/unknowns/emptying (livebarConfig.ts); the buttons only feed
-  // it. One segment must always stay.
-  const [segDrag, setSegDrag] = useState<{ from: number; current: number } | null>(null)
-  const segDragRef = useRef<{ from: number; current: number } | null>(null)
+  // The drag&drop reorder is the SIDEBAR'S drag ported 1:1 (#154, PO round
+  // 4): a press waits until it moves 4px (a wiggle stays a click), then the
+  // drag goes live — a floating ghost pill travels with the pointer (its
+  // transform mutates imperatively per move, the shell's exact trick), the
+  // carrier row dims, and an accent drop line slides between the rows. The
+  // landing decision is computeSidebarDrop on FLAT regions (kind
+  // 'workspace', parentId null) — the very pure function the workspace list
+  // drags through. The list itself holds the PERSISTED order during the
+  // whole drag: no live array swapping, the ghost + the line carry the
+  // preview, and the release commits ONE onChange. The event-time truth
+  // lives in refs (the same discipline as the shell's drag refs). The pure
+  // model refuses duplicates/unknowns/emptying (livebarConfig.ts); the
+  // buttons only feed it. One segment must always stay.
+  type SegDrag = {
+    from: number
+    label: string
+    regions: SidebarRegion[]
+    listTop: number
+    listScroll: number
+    x: number
+    y: number
+  }
+  const [segDrag, setSegDrag] = useState<SegDrag | null>(null)
+  const [segDrop, setSegDrop] = useState<SidebarDrop | null>(null)
+  const segDragRef = useRef<SegDrag | null>(null)
+  const segDropRef = useRef<SidebarDrop | null>(null)
+  const segCandidate = useRef<{ from: number; x: number; y: number } | null>(null)
+  const segActive = useRef(false)
+  const segGhostRef = useRef<HTMLDivElement | null>(null)
   const segListRef = useRef<HTMLUListElement | null>(null)
   const applyLivebarSegments = (next: string[] | null) => {
     if (next == null) return
     onChange({ livebar: { ...settings.livebar, segments: next } })
   }
+  // The rows' rects, re-measured on EVERY move (the v1.8.1 discipline the
+  // sidebar follows: rects cached at activation go stale — here a resize or
+  // the dialog scrolling under a stationary pointer would skew the line).
+  const measureSegRegions = (): SidebarRegion[] => {
+    const listEl = segListRef.current
+    return listEl
+      ? [...listEl.querySelectorAll<HTMLElement>('.livebar-config-item')].map((el) => {
+          const rect = el.getBoundingClientRect()
+          return {
+            id: el.dataset.segId ?? '',
+            kind: 'workspace' as const,
+            parentId: null,
+            top: rect.top,
+            bottom: rect.bottom,
+          }
+        })
+      : []
+  }
   const startSegDrag = (from: number) => (e: React.PointerEvent<HTMLLIElement>) => {
     if (e.button !== 0 || settings.livebar.segments.length < 2) return
-    e.preventDefault()
-    e.currentTarget.setPointerCapture(e.pointerId)
-    const drag = { from, current: from }
-    segDragRef.current = drag
-    setSegDrag(drag)
-    const onMove = (ev: PointerEvent) => {
+    // Buttons and inputs on the row keep their own click semantics (the ×
+    // also stopPropagation-s its pointerdown, round 3 — both guards stay).
+    if ((e.target as HTMLElement).closest('button, input')) return
+    segCandidate.current = { from, x: e.clientX, y: e.clientY }
+    const THRESHOLD = 4
+    const segments = settings.livebar.segments
+    const activate = (x: number, y: number) => {
       const listEl = segListRef.current
-      if (listEl == null) return
-      const items = Array.from(listEl.querySelectorAll('.livebar-config-item'))
-      let to = items.length - 1
-      for (let i = 0; i < items.length; i++) {
-        const r = items[i].getBoundingClientRect()
-        if (ev.clientY < r.top + r.height / 2) {
-          to = i
-          break
-        }
+      const d = {
+        from,
+        label: livebarSegmentLabel(segments[from]),
+        regions: measureSegRegions(),
+        listTop: listEl?.getBoundingClientRect().top ?? 0,
+        listScroll: listEl?.scrollTop ?? 0,
+        x,
+        y,
       }
-      const prev = segDragRef.current
-      if (prev != null && prev.current !== to) {
-        const next = { ...prev, current: to }
-        segDragRef.current = next
-        setSegDrag(next)
+      segDragRef.current = d
+      setSegDrag(d)
+      // First line position lands in THIS event — it must not wait for a
+      // further move to appear (the sidebar's activation rule).
+      const drop = computeSidebarDrop(y, '', d.regions)
+      segDropRef.current = drop
+      setSegDrop(drop)
+    }
+    const onMove = (ev: PointerEvent) => {
+      const cand = segCandidate.current
+      if (cand == null) return
+      if (!segActive.current) {
+        if (Math.hypot(ev.clientX - cand.x, ev.clientY - cand.y) < THRESHOLD) return
+        segActive.current = true
+        // Kill any text selection the press started and freeze selection for
+        // the whole drag (body.is-dragging — the sidebar's exact classes).
+        document.body.classList.add('is-dragging')
+        window.getSelection()?.removeAllRanges()
+        activate(ev.clientX, ev.clientY)
+        return
       }
+      const d = segDragRef.current
+      if (d == null) return
+      // The ghost pill follows the pointer continuously.
+      if (segGhostRef.current != null) {
+        segGhostRef.current.style.transform = `translate(${ev.clientX + 12}px, ${ev.clientY + 10}px)`
+      }
+      const regions = measureSegRegions()
+      segDragRef.current = { ...d, regions, x: ev.clientX, y: ev.clientY }
+      const drop = computeSidebarDrop(ev.clientY, '', regions)
+      segDropRef.current = drop
+      setSegDrop(drop)
     }
     const onUp = () => {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
-      const done = segDragRef.current
+      const cand = segCandidate.current
+      const drop = segDropRef.current
+      segCandidate.current = null
+      if (!segActive.current) return
+      segActive.current = false
+      document.body.classList.remove('is-dragging')
       segDragRef.current = null
+      segDropRef.current = null
       setSegDrag(null)
-      if (done != null && done.current !== done.from) {
-        applyLivebarSegments(
-          moveLivebarSegment(settings.livebar.segments, done.from, done.current),
-        )
+      setSegDrop(null)
+      // ONE commit per gesture: the line's beforeId converts to an index in
+      // the list the model understands. A landing ON the carrier (beforeId
+      // = its neighbor at the same slot) must move nothing — after the
+      // forward-move adjustment (insert-before with remove-first semantics,
+      // moveNodes' exact rule) it lands back on `from` and the model
+      // refuses it (null → no-op).
+      if (cand == null) return
+      if (drop != null && !drop.rejected) {
+        let to =
+          drop.beforeId != null
+            ? segments.indexOf(drop.beforeId)
+            : segments.length
+        if (to > cand.from) to -= 1
+        applyLivebarSegments(moveLivebarSegment(segments, cand.from, to))
       }
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
   }
-  // The rows on screen: the draft order while dragging, the persisted order
-  // otherwise.
-  const configuredSegments =
-    segDrag != null
-      ? (moveLivebarSegment(settings.livebar.segments, segDrag.from, segDrag.current) ??
-        settings.livebar.segments)
-      : settings.livebar.segments
+  // The rows on screen: the persisted order, ALWAYS (the drag previews
+  // through the ghost + the drop line, never by reshuffling the list).
+  const configuredSegments = settings.livebar.segments
   // The preview row: the SAME shared renderer the livebar page calls, with
   // the sample inputs — one config, three surfaces (the one-config AC).
   const previewCells = renderLivebarCells(LIVEBAR_PREVIEW_ROW, settings.livebar.segments)
@@ -1477,7 +1560,7 @@ export function SettingsDialog({
                 </div>
                 <div className="livebar-configurator" data-testid="livebar-configurator">
                   <ul
-                    className={`livebar-config-list${segDrag != null ? ' is-dragging' : ''}`}
+                    className="livebar-config-list"
                     data-testid="livebar-config-list"
                     ref={segListRef}
                   >
@@ -1485,9 +1568,10 @@ export function SettingsDialog({
                       <li
                         key={seg}
                         className={`livebar-config-item${
-                          segDrag != null && segDrag.current === i ? ' is-dragged' : ''
+                          segDrag != null && segDrag.from === i ? ' is-dragged' : ''
                         }`}
                         data-testid={`livebar-config-${seg}`}
+                        data-seg-id={seg}
                         onPointerDown={startSegDrag(i)}
                       >
                         <span className="livebar-config-grip" aria-hidden="true">
@@ -1534,6 +1618,17 @@ export function SettingsDialog({
                         </button>
                       </li>
                     ))}
+                    {/* The sidebar's live insertion line: follows the pointer
+                        while a segment drags, drawing the honest landing slot
+                        in the list's own content coordinates. */}
+                    {segDrag != null && segDrop?.lineTop != null && (
+                      <div
+                        className="drag-line"
+                        style={{
+                          top: dropLineInList(segDrop.lineTop, segDrag.listTop, segDrag.listScroll),
+                        }}
+                      />
+                    )}
                   </ul>
                   {LIVEBAR_SEGMENTS.filter((s) => !configuredSegments.includes(s)).length > 0 && (
                     <div className="livebar-pool" data-testid="livebar-pool">
@@ -1553,6 +1648,20 @@ export function SettingsDialog({
                     </div>
                   )}
                 </div>
+                {/* The sidebar's drag ghost (round 4): a pill with the
+                    dragged segment's name travels just under the pointer —
+                    React seeds the transform once at activation, the window
+                    pointermove mutates it imperatively from there. Fixed
+                    positioning = viewport space, exactly the shell's pill. */}
+                {segDrag != null && (
+                  <div
+                    className="drag-ghost"
+                    ref={segGhostRef}
+                    style={{ transform: `translate(${segDrag.x + 12}px, ${segDrag.y + 10}px)` }}
+                  >
+                    <span>{segDrag.label}</span>
+                  </div>
+                )}
                 <div className="settings-row">
                   <div className="settings-row__text">
                     <span className="settings-row__label">Preview</span>
