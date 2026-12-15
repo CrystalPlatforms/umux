@@ -1506,6 +1506,16 @@ export function SettingsDialog({
                               : `Remove ${livebarSegmentLabel(seg)}`
                           }
                           disabled={configuredSegments.length <= 1}
+                          onPointerDown={(e) => {
+                            // The press on × is a click's beginning, not a
+                            // grab of the row: the row's pointerdown would
+                            // otherwise start the live-reorder drag and the
+                            // click never landed (154, PO 2026-12-15).
+                            // stopPropagation keeps the pointer-based
+                            // live-reorder intact from every other pixel of
+                            // the row — no drag threshold to disturb it.
+                            e.stopPropagation()
+                          }}
                           onClick={(e) => {
                             e.stopPropagation()
                             applyLivebarSegments(removeLivebarSegment(settings.livebar.segments, seg))
