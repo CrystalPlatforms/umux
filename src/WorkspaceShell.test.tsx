@@ -5869,3 +5869,70 @@ describe('Agents View row follows the viewed panel (#152)', () => {
     expect(screen.getByTestId('agents-view-row-p-2').className).not.toContain('is-active')
   })
 })
+
+// --- Sidebar switcher follows the agents placement (#152, PO round 4) --------
+//
+// The switcher is an OPT-IN affordance: placement "off" (the default) renders
+// NO nav at all — not even the [Local] tab — so the sidebar matches the
+// pre-v2.0.0 app. "docked" shows [Local] alone; "separate" adds [Agents]
+// (#135). And a placement flip can strand sidebarView on 'agents' (tab
+// clicked while "separate", then the setting changes) — the clamp effect
+// walks it back to Local, or the sidebar would render neither view: no
+// workspace list, no agents view, a blank rail.
+describe('sidebar switcher follows the agents placement (#152 round 4)', () => {
+  const seedPlacement = (agentsViewPlacement: string) => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_workspaces')
+        return Promise.resolve({ workspaces: [{ id: 'ws-1', name: 'alpha' }] })
+      if (cmd === 'load_settings') return Promise.resolve({ agentsViewPlacement })
+      return Promise.resolve(undefined)
+    })
+  }
+
+  it('placement off renders NO switcher nav — the sidebar is unchanged', async () => {
+    seedPlacement('off')
+    render(<WorkspaceShell />)
+    await screen.findByText('alpha', { selector: '.workspace-name' })
+
+    expect(screen.queryByTestId('view-switcher')).toBeNull()
+    expect(screen.queryByTestId('view-tab-local')).toBeNull()
+    expect(screen.queryByTestId('view-tab-agents')).toBeNull()
+    // The workspace list itself renders as always — nothing else moved.
+    expect(screen.getByTestId('workspace-row-ws-1')).toBeInTheDocument()
+  })
+
+  it('docked shows the switcher with [Local] alone (no Agents tab)', async () => {
+    seedPlacement('docked')
+    render(<WorkspaceShell />)
+    await screen.findByText('alpha', { selector: '.workspace-name' })
+
+    expect(screen.getByTestId('view-switcher')).toBeInTheDocument()
+    expect(screen.getByTestId('view-tab-local')).toBeInTheDocument()
+    expect(screen.queryByTestId('view-tab-agents')).toBeNull()
+  })
+
+  it('flipping separate → docked in Settings un-strands the Agents view', async () => {
+    seedPlacement('separate')
+    render(<WorkspaceShell />)
+    await screen.findByText('alpha', { selector: '.workspace-name' })
+
+    // Both tabs in "separate"; the Agents tab switches the view.
+    expect(screen.getByTestId('view-tab-agents')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('view-tab-agents'))
+    expect(await screen.findByTestId('agents-view')).toBeInTheDocument()
+
+    // The PO flips the placement through Settings: the [Agents] tab must go,
+    // AND the stranded sidebarView must clamp back to Local — the plain
+    // workspace list returns (without the clamp neither view would render).
+    fireEvent.click(screen.getByRole('button', { name: /^settings$/i }))
+    fireEvent.click(await screen.findByTestId('agents-placement-picker'))
+    fireEvent.click(await screen.findByTestId('agents-placement-docked'))
+
+    await waitFor(() =>
+      expect(screen.queryByTestId('view-tab-agents')).toBeNull(),
+    )
+    expect(screen.getByTestId('view-tab-local')).toBeInTheDocument()
+    expect(screen.getByTestId('workspace-row-ws-1')).toBeInTheDocument()
+    expect(screen.queryByTestId('agents-view')).toBeNull()
+  })
+})
