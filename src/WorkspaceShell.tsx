@@ -1527,6 +1527,14 @@ export function WorkspaceShell() {
   // the Settings switch are one source of truth (supersedes v0.1's
   // session-only mute).
   const [settings, setSettings] = useState<Settings>(defaultSettings)
+  // #152 (PO round 4): the switcher is a "docked"/"separate"-only affordance —
+  // placement "off" hides the whole nav. A placement flip can strand
+  // sidebarView on 'agents' (tab clicked while "separate", then the setting
+  // changes) — clamp it back to Local so the sidebar always falls back to the
+  // plain workspace list the pre-v2.0.0 app rendered.
+  useEffect(() => {
+    if (settings.agentsViewPlacement !== 'separate') setSidebarView('local')
+  }, [settings.agentsViewPlacement])
   const [settingsOpen, setSettingsOpen] = useState(false)
   // The installed app version (#107 / story 16): read ONCE through the
   // app's own version API and handed to the Settings dialog's updater row.
@@ -4243,17 +4251,21 @@ export function WorkspaceShell() {
           </div>
 
         {/* View switcher (#130, v2.0.0): [Local][Agents] above the workspace
-            list, below the app chrome. ALWAYS present — it carries Local. The
-            Agents tab exists only in the "separate" placement (#135). No SSH
-            tab: the PO removed the coming-soon placeholder (2026-12-14) —
-            v2.5.0 slots its tab in without touching the switcher again.
-            Every label renames in place (double-click / context menu) and
-            persists through B1's switcherLabels. */}
-        <nav
-          className="view-switcher"
-          aria-label="Sidebar views"
-          data-testid="view-switcher"
-        >
+            list, below the app chrome. #152 (PO round 4): the switcher is an
+            OPT-IN affordance — placement "off" (the default) renders NOTHING
+            here, not even the [Local] tab: the sidebar is byte-identical to
+            the pre-v2.0.0 app. "docked" shows [Local] alone (the agents view
+            lives below the list), "separate" adds the [Agents] tab (#135).
+            No SSH tab: the PO removed the coming-soon placeholder
+            (2026-12-14) — v2.5.0 slots its tab in without touching the
+            switcher again. Every label renames in place (double-click /
+            context menu) and persists through B1's switcherLabels. */}
+        {settings.agentsViewPlacement !== 'off' && (
+          <nav
+            className="view-switcher"
+            aria-label="Sidebar views"
+            data-testid="view-switcher"
+          >
           {(
             [
               { key: 'local' as SidebarView, visible: true },
@@ -4305,7 +4317,8 @@ export function WorkspaceShell() {
                 )}
               </button>
             ))}
-        </nav>
+          </nav>
+        )}
 
         {sidebarView === 'local' && (
           <>
@@ -4892,8 +4905,10 @@ export function WorkspaceShell() {
             [Agents] switcher tab (the tab only exists in this placement).
             The same rows the docked section renders — F3's model through the
             shared row list — and the same no-empty-state rule: an empty
-            view is just the empty container. */}
-        {sidebarView === 'agents' && (
+            view is just the empty container. #152: gated on the placement
+            itself too — placement "off" never renders this view, even for a
+            sidebarView the clamp effect has not caught up with yet. */}
+        {settings.agentsViewPlacement === 'separate' && sidebarView === 'agents' && (
           <div className="sidebar-view agents-separate" data-testid="agents-view">
             {agentsView.rows.length > 0 && (
               <AgentsRowList
