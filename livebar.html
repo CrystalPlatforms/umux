@@ -81,6 +81,11 @@
       }
       .livebar-cell--workspace {
         color: #e6e9ef;
+        /* #153: the workspace name keeps its first 7 characters visible even
+           in a squeezed row — the cell floors at a 7-character width (the
+           `ch` unit on this face ≈ the digit width) and ellipsizes only
+           when the row truly runs out of room. */
+        min-width: 7ch;
       }
       .livebar-cell--folder,
       .livebar-cell--tab {

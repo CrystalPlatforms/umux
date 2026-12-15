@@ -598,6 +598,10 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   flex: 0 1 auto;
+  /* Same field as the livebar row's workspace cell: its first 7 characters
+     stay visible before the ellipsis ever kicks in (153, kept consistent
+     across both surfaces). */
+  min-width: 7ch;
 }
 
 .agents-row__tab {
