@@ -63,8 +63,13 @@ const DEBOUNCE: Duration = Duration::from_millis(120);
 /// factor at positioning time.
 const PANEL_LOGICAL_SIZE: (f64, f64) = (340.0, 240.0);
 /// The gap between the cursor and the panel's nearest edge, and the margin
-/// kept from the monitor's bounds when clamping.
+/// kept from the work area's edges when clamping.
 const PANEL_EDGE_GAP: f64 = 8.0;
+/// The extra margin kept from the WORK AREA's BOTTOM edge (#153): the work
+/// area already excludes the taskbar, and this keeps the panel's bottom a
+/// visible breath above the taskbar line even when the clamp parks it at
+/// the lowest possible position.
+const PANEL_BOTTOM_MARGIN: f64 = 8.0;
 
 // --- the menu snapshot (the frontend's F6 page pushes this) --------------------
 
@@ -234,10 +239,11 @@ impl MenuInbox {
 // --- panel placement (pure, unit-tested) ---------------------------------------
 
 /// Where the panel's top-left goes: just below-right of the cursor, clamped
-/// into the monitor's bounds — flipped ABOVE the cursor when the bottom
-/// would overflow (the tray sits at a screen edge; the panel must stay on
-/// screen). Wayland placement is best-effort by plan (sizes and presence are
-/// the contract, per the Agent Wall precedent).
+/// into the bounds given — the monitor's WORK AREA since #153 (the taskbar
+/// must never sit under the panel) — flipped ABOVE the cursor when the
+/// bottom would overflow (the tray sits at a screen edge; the panel must
+/// stay on screen). Wayland placement is best-effort by plan (sizes and
+/// presence are the contract, per the Agent Wall precedent).
 pub fn panel_origin(
     cursor: (f64, f64),
     panel: (f64, f64),
@@ -650,9 +656,16 @@ pub fn toggle_panel(app: &AppHandle) {
     }
 }
 
-/// The bounds of the monitor the cursor sits on, as (x, y, width, height) in
-/// physical px; a probe failure falls back to a 1080p primary at (0,0) — the
-/// clamping math stays correct, only the guess degrades.
+/// The bounds the panel clamps into, as (x, y, width, height) in physical
+/// px: the WORK AREA of the monitor the cursor sits on (#153) — the monitor
+/// minus the taskbar (Win32 MonitorFromPoint + GetMonitorInfo's rcWork,
+/// which tao/tauri expose as `Monitor::work_area`; mac's visibleFrame and
+/// the platform equivalents) — with the bottom margin already subtracted,
+/// so the panel never parks over the taskbar. Monitors are matched by their
+/// FULL bounds (a cursor over the taskbar still belongs to that monitor);
+/// a probe failure falls back to a 1080p primary at (0,0) and a degenerate
+/// work area (a platform reporting none) falls back to the full monitor
+/// bounds — the clamping math stays correct, only the guess degrades.
 fn monitor_bounds_at(app: &AppHandle, cursor: (f64, f64)) -> (f64, f64, f64, f64) {
     if let Ok(monitors) = app.available_monitors() {
         for monitor in monitors {
@@ -661,11 +674,17 @@ fn monitor_bounds_at(app: &AppHandle, cursor: (f64, f64)) -> (f64, f64, f64, f64
             let (mx, my) = (pos.x as f64, pos.y as f64);
             let (mw, mh) = (size.width as f64, size.height as f64);
             if cursor.0 >= mx && cursor.0 < mx + mw && cursor.1 >= my && cursor.1 < my + mh {
-                return (mx, my, mw, mh);
+                let wa = monitor.work_area();
+                let (wx, wy) = (wa.position.x as f64, wa.position.y as f64);
+                let (ww, wh) = (wa.size.width as f64, wa.size.height as f64);
+                if ww > 0.0 && wh > 0.0 {
+                    return (wx, wy, ww, (wh - PANEL_BOTTOM_MARGIN).max(0.0));
+                }
+                return (mx, my, mw, (mh - PANEL_BOTTOM_MARGIN).max(0.0));
             }
         }
     }
-    (0.0, 0.0, 1920.0, 1080.0)
+    (0.0, 0.0, 1920.0, (1080.0 - PANEL_BOTTOM_MARGIN).max(0.0))
 }
 
 // --- the invoke surface ----------------------------------------------------------
