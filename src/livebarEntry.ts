@@ -20,6 +20,7 @@
 
 import { emit, listen } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { LivebarPanel, type RenderedLivebarRow } from './livebar'
 import type { LivebarRowData } from './livebarSegments'
 
@@ -147,3 +148,18 @@ window.addEventListener('blur', () => {
 window.setInterval(() => {
   controller.tick(Date.now())
 }, 1000)
+
+// The resize grip (#153): the window is frameless, so the OS edge
+// hit-tests never reach it through the webview on Windows — this thin
+// corner handle hands the gesture to the native resize drag instead.
+// The press must not leak into the row-click handler beneath, and a
+// refused drag (missing capability) is diagnosable from the console alone.
+const gripEl = document.getElementById('livebar-resize-grip')
+gripEl?.addEventListener('pointerdown', (e) => {
+  e.stopPropagation()
+  e.preventDefault()
+  getCurrentWindow()
+    .startResizeDragging('SouthEast')
+    .catch((err) => console.error('startResizeDragging failed:', err))
+})
+gripEl?.addEventListener('click', (e) => e.stopPropagation())

@@ -108,6 +108,19 @@
         cursor: default;
         white-space: nowrap;
       }
+      /* The resize grip (#153): the frameless window is resizable, but the
+         webview eats the OS edge hit-tests on Windows, so a thin corner
+         handle starts the native resize drag instead (livebarEntry.ts).
+         Transparent — the cursor alone advertises it. */
+      .livebar-resize-grip {
+        position: fixed;
+        right: 0;
+        bottom: 0;
+        width: 14px;
+        height: 14px;
+        cursor: nwse-resize;
+        z-index: 10;
+      }
       @media (prefers-reduced-motion: reduce) {
         .livebar-row:active {
           transform: none;
@@ -119,6 +132,7 @@
     <ul id="livebar-rows">
       <li class="livebar-empty">No agents running</li>
     </ul>
+    <div class="livebar-resize-grip" id="livebar-resize-grip"></div>
     <script type="module" src="/src/livebarEntry.ts"></script>
   </body>
 </html>

@@ -58,10 +58,15 @@ pub const AGENT_ITEM_PREFIX: &str = "livebar-agent:";
 /// status transitions emitted back-to-back).
 const DEBOUNCE: Duration = Duration::from_millis(120);
 
-/// The panel's fixed LOGICAL size (px) — the window is built with it; the
-/// page (F6) scrolls if rows overflow. Physical size = logical x scale
-/// factor at positioning time.
+/// The panel's INITIAL logical size (px) — the window is built with it and
+/// it stays the default; since #153 the panel is RESIZABLE, so a user-grown
+/// size is the window's own state (the page (F6) scrolls if rows overflow).
+/// Physical size = logical x scale factor at positioning time.
 const PANEL_LOGICAL_SIZE: (f64, f64) = (340.0, 240.0);
+/// The panel's smallest useful size (logical px, #153): the resize grip and
+/// the window's min size agree on this floor, so the panel can never be
+/// shrunk into uselessness.
+const PANEL_MIN_LOGICAL_SIZE: (f64, f64) = (240.0, 160.0);
 /// The gap between the cursor and the panel's nearest edge, and the margin
 /// kept from the work area's edges when clamping.
 const PANEL_EDGE_GAP: f64 = 8.0;
@@ -595,6 +600,9 @@ pub fn spawn_menu_worker(app: AppHandle) {
 /// The panel window, built hidden on first use (the banner-window precedent:
 /// built at setup so the first open paints instantly). Frameless,
 /// always-on-top, skip-taskbar — never in the taskbar, per B2's AC.
+/// Resizable since #153 (the page's corner grip drives the OS resize on
+/// Windows, where a webview covers the frameless window's edge hit-tests),
+/// floored at [`PANEL_MIN_LOGICAL_SIZE`].
 pub fn ensure_panel(app: &AppHandle) -> Option<tauri::WebviewWindow<Wry>> {
     if let Some(win) = app.get_webview_window(WINDOW_LABEL) {
         return Some(win);
@@ -602,7 +610,8 @@ pub fn ensure_panel(app: &AppHandle) -> Option<tauri::WebviewWindow<Wry>> {
     match WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App("livebar.html".into()))
         .title("umux Livebar")
         .decorations(false)
-        .resizable(false)
+        .resizable(true)
+        .min_inner_size(PANEL_MIN_LOGICAL_SIZE.0, PANEL_MIN_LOGICAL_SIZE.1)
         .maximizable(false)
         .minimizable(false)
         .skip_taskbar(true)
