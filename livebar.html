@@ -97,6 +97,17 @@
         color: #5b6373;
         font-variant-numeric: tabular-nums;
       }
+      /* The zero-agents hint (#153): an empty livebar is a correct state,
+         not an error — say so quietly. Rendered statically so the panel is
+         never an unexplained dark rectangle, and re-drawn by the page glue
+         after every drain; the first real row replaces it. */
+      .livebar-empty {
+        padding: 12px 10px;
+        font-size: 12px;
+        color: #5b6373;
+        cursor: default;
+        white-space: nowrap;
+      }
       @media (prefers-reduced-motion: reduce) {
         .livebar-row:active {
           transform: none;
@@ -105,7 +116,9 @@
     </style>
   </head>
   <body>
-    <ul id="livebar-rows"></ul>
+    <ul id="livebar-rows">
+      <li class="livebar-empty">No agents running</li>
+    </ul>
     <script type="module" src="/src/livebarEntry.ts"></script>
   </body>
 </html>

@@ -37,8 +37,18 @@ const controller = new LivebarPanel({
 })
 
 // Draw the full row list (the controller always hands the complete set).
+// Zero agents redraws the #153 hint — an empty livebar is a correct state,
+// not an error; the first real row replaces it (the static copy in
+// livebar.html covers the pre-script moment).
 function renderRows(rows: RenderedLivebarRow[]): void {
   listEl.textContent = ''
+  if (rows.length === 0) {
+    const empty = document.createElement('li')
+    empty.className = 'livebar-empty'
+    empty.textContent = 'No agents running'
+    listEl.appendChild(empty)
+    return
+  }
   for (const row of rows) {
     const li = document.createElement('li')
     li.className = row.unread ? 'livebar-row is-unread' : 'livebar-row'
@@ -98,15 +108,17 @@ function applyPayload(payload: unknown): void {
   controller.update(rows, segments, Date.now())
 }
 
+// The rows push (the main window's 2s heartbeat + every change). A refused
+// listener is diagnosable from the console alone — never a silent void.
 void listen<unknown>('livebar_rows', (event) => {
   applyPayload(event.payload)
-})
+}).catch((e) => console.error('livebar_rows listener failed:', e))
 
 // A tray-menu agent item click reaches the panel too (Rust emits globally):
 // the main window handles the jump — this side only closes the popover.
 void listen<{ kind?: string }>('livebar_menu_click', (event) => {
   if (event.payload?.kind === 'agent') void invoke('livebar_hide_panel')
-})
+}).catch((e) => console.error('livebar_menu_click listener failed:', e))
 
 // A row click = the menu item's payload out, then close. The main window's
 // listener opens itself first if it was closed, then lands on the agent.
