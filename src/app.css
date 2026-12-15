@@ -801,6 +801,62 @@ body {
   position: relative;
 }
 
+/* ---- Local in the docked-split mode (152, PO HITL fix) --------------------
+   With the Agents View docked at the bottom, the Local list above it wears
+   the Agents section's design so the two stacked sections read as ONE
+   surface: the same dark header bar (the markup reuses .agents-header — the
+   is-static twin below), the same 4px list padding, the same row rhythm —
+   8px gaps, the 12px type ramp, no extra row margin — and the same spring
+   press feedback. Only the shared field changes: the two-line rows, folder
+   lines, badges, rail, drag & drop and menus all keep their own structure.
+   Placement off/separate never mount this class, so their sidebar stays
+   byte-identical to the pre-v2.0.0 list. The number above is written
+   WITHOUT the hash on purpose: the token test reads this file as raw text
+   and a 3-digit hash parses as a hex color (the 121 precedent). */
+.workspace-list.is-agents-styled {
+  padding: 4px;
+}
+
+.workspace-list.is-agents-styled .workspace-row {
+  gap: 8px;
+  margin-bottom: 0;
+  font-size: var(--text-xs);
+}
+
+.workspace-list.is-agents-styled .workspace-name {
+  font-size: var(--text-xs);
+}
+
+.workspace-list.is-agents-styled .row-name-line {
+  gap: 8px;
+}
+
+.workspace-list.is-agents-styled .workspace-folder-line {
+  gap: 8px;
+}
+
+.workspace-list.is-agents-styled .workspace-row:active {
+  transform: scale(var(--press-scale));
+}
+
+/* The docked Local header: the AGENTS bar's static twin heading the
+   workspace list. The base class supplies the dark field, the tracked
+   uppercase title and the padding 1:1; these overrides only strip the
+   pointer affordances — the list never collapses, so no cursor, no hover
+   wash, no press squeeze. */
+.agents-header.is-static {
+  cursor: default;
+}
+
+.agents-header.is-static:hover {
+  background: var(--bg-sidebar-active);
+  color: var(--text-dim);
+}
+
+.agents-header.is-static:active {
+  transform: none;
+}
+
 /* ---- Boot skeletons (quickupdate 2026-11-18) ------------------------------
    Placeholder rows that flash in the sidebar for the fractions of a second
    before load_workspaces lands — the rail never looks broken-empty during a

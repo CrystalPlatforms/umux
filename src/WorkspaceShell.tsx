@@ -4352,8 +4352,29 @@ export function WorkspaceShell() {
           </div>
         )}
 
+        {/* #152 (PO HITL fix): with the docked split, the Local section wears
+            the Agents section's design — the same dark header bar opens it.
+            Reusing the .agents-header classes keeps the two headers 1:1 by
+            construction; the is-static modifier drops the pointer
+            affordances (Local's list never collapses, so no chevron and no
+            press). Title only — the count/chevron pair reads "running
+            agents" and stays Agents-only. Placement off/separate never
+            mounts this, keeping their sidebar byte-identical. */}
+        {settings.agentsViewPlacement === 'docked' && (
+          <div className="agents-header is-static" data-testid="local-header">
+            <span className="agents-header__title">LOCAL</span>
+          </div>
+        )}
         {/* position: relative (CSS) — the live drag line anchors here. */}
-        <ul className="workspace-list" ref={listRef}>
+        {/* #152: under the docked split the list itself picks up the
+            is-agents-styled field — the Agents rows' spacing and type ramp
+            (see app.css) — while every row keeps its own structure. */}
+        <ul
+          className={`workspace-list${
+            settings.agentsViewPlacement === 'docked' ? ' is-agents-styled' : ''
+          }`}
+          ref={listRef}
+        >
           {/* Boot skeletons (quickupdate 2026-11-18): a handful of placeholder
               rows for the fractions of a second before the store lands — the
               rail never looks broken-empty during a cold start. Decorative
