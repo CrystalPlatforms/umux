@@ -193,6 +193,12 @@ import {
   IconSettings,
 } from '@tabler/icons-react'
 
+// The Custom color entry's uncontrolled seed (issue 163): the native
+// <input type="color"> starts here and is reset to it after every pick, so
+// re-picking the node's current color always fires change (the shared toggle
+// then clears it — exactly the palette rows' "again to clear" semantics).
+const CUSTOM_COLOR_SEED = '#6aa0ff'
+
 // --- Context menu state ------------------------------------------------------
 
 /// The sidebar view switcher's tabs (#130, v2.0.0). The keys double as the
@@ -5600,6 +5606,39 @@ export function WorkspaceShell() {
                         {current === c.hex ? `${c.name} (picked — again to clear)` : c.name}
                       </button>
                     ))}
+                    {/* Custom entry (issue 163 / story #140): an arbitrary
+                        color beside the fixed eight — this SUPERSEDES
+                        v1.5.0's palette-only rule per the PO (2026-09-12),
+                        so do not "fix" it back to palette-only. The native
+                        <input type="color"> emits exactly lowercase
+                        #rrggbb; the pick lands through the SAME shared
+                        handler as the palette rows, whose toggle clears
+                        when the node already wears the exact color. The
+                        input is uncontrolled and reset after every pick,
+                        so re-picking the node's own color fires change
+                        again (native inputs only fire when the value
+                        moves). Clicking anywhere on the row opens the
+                        picker — label-with-input, no showPicker() (that
+                        API is not safe on the Linux webview). */}
+                    <label
+                      className="menu-item"
+                      role="menuitem"
+                      aria-label="Set a custom color"
+                    >
+                      <input
+                        type="color"
+                        className="menu-color-input"
+                        defaultValue={CUSTOM_COLOR_SEED}
+                        onChange={(e) => {
+                          pickWorkspaceColor(e.currentTarget.value)
+                          e.currentTarget.value = CUSTOM_COLOR_SEED
+                        }}
+                      />
+                      {current != null &&
+                      !COLOR_PALETTE.some((c) => c.hex === current)
+                        ? 'Custom (picked — again to clear)'
+                        : 'Custom…'}
+                    </label>
                     <div className="menu-separator" />
                     <button
                       className="menu-item"
