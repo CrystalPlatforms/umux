@@ -582,6 +582,25 @@ fn offline_settings_cover_every_app_domain_key() {
     let (_, _, code) = run(dir.path(), &["settings", "set", "switcher-label-ssh", "  ", "--desk"]);
     assert_eq!(code, Some(1));
 
+    // accent (#139, v2.1.0): a strict hex persists and survives reload;
+    // "default" clears; junk is refused.
+    let (_, stderr, code) = run(dir.path(), &["settings", "set", "accent", "#2f7d52", "--desk", "--json"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let (stdout, _, _) = run(dir.path(), &["settings", "get", "accent", "--desk", "--json"]);
+    let doc: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(doc["value"], "#2f7d52");
+    // The persisted file carries the strict hex under the bare wire key
+    // (the shape F6's TS mirror consumes).
+    let saved = std::fs::read_to_string(dir.path().join("settings.json")).unwrap();
+    assert!(saved.contains(r##""accent":"#2f7d52""##), "the wire key persists: {saved}");
+    let (_, _, code) = run(dir.path(), &["settings", "set", "accent", "default", "--desk"]);
+    assert_eq!(code, Some(0));
+    let (stdout, _, _) = run(dir.path(), &["settings", "get", "accent", "--desk", "--json"]);
+    let doc: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(doc["value"], "default");
+    let (_, _, code) = run(dir.path(), &["settings", "set", "accent", "#FFF", "--desk"]);
+    assert_eq!(code, Some(1), "uppercase is refused on SET");
+
     // An unknown key is settingNotFound (exit 1), and the enumeration names
     // the whole surface.
     let (_, stderr, code) = run(dir.path(), &["settings", "set", "analytics-enabled", "true", "--desk", "--json"]);
@@ -589,6 +608,7 @@ fn offline_settings_cover_every_app_domain_key() {
     let err: Value = serde_json::from_str(&stderr).unwrap();
     assert_eq!(err["code"], "settingNotFound");
     assert!(err["next"][0].as_str().unwrap().contains("livebar-enabled"), "{err}");
+    assert!(err["next"][0].as_str().unwrap().contains("accent"), "{err}");
 }
 
 // --- the stale-socket path still cleans up -------------------------------------

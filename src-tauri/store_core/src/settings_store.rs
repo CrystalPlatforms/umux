@@ -164,6 +164,42 @@ where
     Ok(coerce_segments_value(&Value::deserialize(d)?))
 }
 
+// --- accent (v2.1.0, #139) -----------------------------------------------------
+//
+// The accent value model (plan decision 8): `None` (the default blue) or a
+// STRICT lowercase `#rrggbb`. SET is strict (the CLI's `settings set accent`
+// refuses junk naming the two valid shapes; the UI's native color picker
+// only emits lowercase hex) — LOAD is junk-tolerant like every other field:
+// anything that is not a strict hex coerces to `None`, so a hand-edited
+// settings.json can never poison the field (and a forward-written or
+// uppercase file falls back to the default blue, not to a broken accent).
+
+/// The strict lowercase `#rrggbb` test — the ONLY accepted `accent` value
+/// shape, on both the load and the set path.
+pub fn is_strict_accent_hex(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 7
+        && bytes[0] == b'#'
+        && bytes[1..]
+            .iter()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+/// Junk-tolerant load: a non-string, a null, or anything that fails
+/// [`is_strict_accent_hex`] coerces to `None` (the default blue). Read as a
+/// generic `Value` first — deserializing straight into `Option<String>`
+/// would ERROR on a non-string payload and fail the whole parse (the
+/// sidebarWidth lesson: one junk field must never reset every setting).
+fn deserialize_accent<'de, D>(d: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(match Value::deserialize(d)? {
+        Value::String(s) if is_strict_accent_hex(&s) => Some(s),
+        _ => None,
+    })
+}
+
 #[derive(Serialize, Deserialize, PartialEq, Eq, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -246,6 +282,13 @@ pub struct Settings {
     /// pre-v2.0.0 settings.json loads with the tray on and the default row.
     #[serde(default)]
     pub livebar: LivebarSettings,
+    /// v2.1.0 (#139): the global accent color — `None` = the default blue
+    /// (the stylesheet's own rules stand), `Some(hex)` = a strict lowercase
+    /// `#rrggbb` every accent surface follows. Junk on the wire coerces to
+    /// `None` on LOAD (see [`is_strict_accent_hex`]); SET is strict.
+    /// Additive: every pre-v2.1.0 file loads unchanged.
+    #[serde(default, deserialize_with = "deserialize_accent")]
+    pub accent: Option<String>,
 }
 
 /// The sidebar view switcher's labels (#130, v2.0.0): defaults "Local" /
@@ -352,6 +395,7 @@ impl Default for Settings {
             agents_view_split_height: None,
             switcher_labels: SwitcherLabels::default(),
             livebar: LivebarSettings::default(),
+            accent: None,
         }
     }
 }
@@ -480,6 +524,7 @@ mod tests {
                 ssh: "SSH".into(),
             },
             livebar: LivebarSettings::default(),
+            accent: None,
         };
 
         let text = serialize_settings(&s);
@@ -552,6 +597,7 @@ mod tests {
                 enabled: false,
                 segments: vec!["unread".into(), "folder".into()],
             },
+            accent: None,
         };
 
         SettingsStore::new(path.clone()).save(&s).unwrap();
@@ -852,5 +898,82 @@ mod tests {
         assert_eq!(s.agents_view_split_height, Some(180));
         let (_, status) = parse_settings_with_status(r#"{"agentsViewSplitHeight":180.5}"#);
         assert_eq!(status, ConfigStatus::Corrupted, "u32 must reject 180.5");
+    }
+
+    // --- v2.1.0 (#139): the accent field ---------------------------------------
+
+    // AC1 (the additive rule): every pre-v2.1.0 settings.json (no `accent`
+    // key) loads unchanged with the field at None, stays Ok (no fallback),
+    // and an untouched round-trip of the defaults keeps the same values.
+    #[test]
+    fn pre_v2_1_0_settings_load_unchanged_and_default_round_trips() {
+        // The exact shape v2.0.x wrote (the new key absent).
+        let (s, status) = parse_settings_with_status(
+            r#"{"notificationsEnabled":false,"defaultShell":null,"livebar":{"enabled":true,"segments":["unread"]}}"#,
+        );
+        assert_eq!(status, ConfigStatus::Ok, "a missing accent is not junk");
+        assert_eq!(s.accent, None, "no accent key = the default blue");
+        assert!(!s.notifications_enabled, "the rest of the file is untouched");
+
+        // An explicit null (what a save of a default writes) reads the same.
+        let (s, _) = parse_settings_with_status(r#"{"accent":null}"#);
+        assert_eq!(s.accent, None);
+
+        // Untouched round-trip: defaults in, save, load, defaults out.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let defaults = Settings::default();
+        SettingsStore::new(path.clone()).save(&defaults).unwrap();
+        assert_eq!(SettingsStore::new(path).load(), defaults);
+    }
+
+    // AC1 (wire shape) + the strict-hex round trip: a set accent persists
+    // through save/load verbatim, and the wire key is the bare `accent`.
+    #[test]
+    fn accent_strict_hex_round_trips() {
+        assert_eq!(Settings::default().accent, None, "the default is the default blue");
+
+        let s = Settings { accent: Some("#2f7d52".into()), ..Settings::default() };
+        let text = serialize_settings(&s);
+        assert!(text.contains(r##""accent":"#2f7d52""##), "got: {text}");
+        assert_eq!(parse_settings(&text), s);
+
+        // The default serializes as an explicit null (the defaultShell
+        // precedent) — never a missing key.
+        let text = serialize_settings(&Settings::default());
+        assert!(text.contains(r#""accent":null"#), "got: {text}");
+    }
+
+    // AC (junk-tolerant LOAD): anything that is not a strict lowercase
+    // #rrggbb coerces to None — a hand-edited settings.json can never
+    // poison the field, and the rest of the file always survives.
+    #[test]
+    fn accent_junk_coerces_to_none_on_load() {
+        for junk in [
+            "\"red\"",        // a named color
+            "\"#fff\"",       // the short form
+            "\"#GGGGGG\"",    // non-hex digits
+            "\"#2F7D52\"",    // uppercase (SET is strict; LOAD keeps the contract)
+            "\"2f7d52\"",     // missing the '#'
+            "\"#2f7d52aa\"",  // eight digits
+            "5",              // a non-string
+        ] {
+            let doc = format!(r#"{{"accent":{junk},"notificationsEnabled":false}}"#);
+            let (s, status) = parse_settings_with_status(&doc);
+            assert_eq!(s.accent, None, "junk {junk} must coerce to None");
+            assert_eq!(status, ConfigStatus::Ok, "junk {junk} must NOT trip the fallback");
+            assert!(!s.notifications_enabled, "the rest of the file survives {junk}");
+        }
+    }
+
+    // AC (the strict-hex test itself — the shared set/load contract):
+    #[test]
+    fn is_strict_accent_hex_accepts_only_lowercase_six_digit_hex() {
+        assert!(is_strict_accent_hex("#2f7d52"));
+        assert!(is_strict_accent_hex("#000000"));
+        assert!(is_strict_accent_hex("#abcdef"));
+        for junk in ["", "#", "#fff", "#2F7D52", "#gggggg", "2f7d52", "#2f7d520", "#2f7d5"] {
+            assert!(!is_strict_accent_hex(junk), "{junk} must be refused");
+        }
     }
 }

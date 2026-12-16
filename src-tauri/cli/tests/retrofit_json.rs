@@ -199,6 +199,35 @@ fn settings_set_refusals_name_their_code_and_prose_survives() {
     assert_eq!(stderr, "unknown setting \"no-such-key\"\n");
 }
 
+// --- accent (#139, v2.1.0) ----------------------------------------------------
+
+#[test]
+fn settings_set_accent_refuses_junk_naming_the_two_valid_shapes() {
+    let store = tempfile::tempdir().unwrap();
+
+    // Junk values are badParams in --json mode; the refusal names BOTH
+    // valid shapes (default / #rrggbb).
+    for junk in ["red", "#fff", "#GGGGGG", "#2F7D52"] {
+        let (_, stderr, code) = run(store.path(), &["settings", "set", "accent", junk, "--desk", "--json"]);
+        assert_eq!(code, Some(1), "{junk}");
+        let err = assert_error_object(&stderr, "badParams");
+        let message = err["message"].as_str().unwrap();
+        assert!(message.contains("default") && message.contains("#rrggbb"), "{junk}: {message}");
+    }
+
+    // The prose path keeps the same line.
+    let (_, stderr, code) = run(store.path(), &["settings", "set", "accent", "red", "--desk"]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        stderr,
+        "invalid accent \"red\" — use default or #rrggbb\n"
+    );
+
+    // Nothing was written: the store never gained an accent.
+    let saved = SettingsStore::new(store.path().join("settings.json")).load();
+    assert_eq!(saved.accent, None, "refused junk never persists");
+}
+
 #[test]
 fn settings_set_json_prints_the_set_document() {
     let store = tempfile::tempdir().unwrap();

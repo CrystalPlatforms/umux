@@ -1743,6 +1743,9 @@ fn settings_get(settings: &Settings, key: &str) -> Option<String> {
         "switcher-label-ssh" => settings.switcher_labels.ssh.clone(),
         "livebar-enabled" => settings.livebar.enabled.to_string(),
         "livebar-segments" => settings.livebar.segments.join(","),
+        // #139 (v2.1.0): the stored hex, or "default" for the stylesheet's
+        // own blue.
+        "accent" => settings.accent.clone().unwrap_or_else(|| "default".into()),
         // Analytics has no key on purpose (quickupdate 2026-09-12): it is
         // always on and cannot be read or written into a kill switch.
         _ => return None,
@@ -1839,6 +1842,22 @@ fn settings_set(settings: &mut Settings, key: &str, value: &str) -> Result<(), S
         "switcher-label-ssh" => settings.switcher_labels.ssh = parse_switcher_label(value, key)?,
         "livebar-enabled" => settings.livebar.enabled = parse_bool(value)?,
         "livebar-segments" => settings.livebar.segments = parse_livebar_segments(value)?,
+        // #139 (v2.1.0): strict on SET — "default" clears to None (the
+        // stylesheet's blue), otherwise only a strict lowercase #rrggbb
+        // persists; junk is refused naming the two valid shapes. (The
+        // junk-tolerant coercion to None is the LOAD path's job.)
+        "accent" => {
+            let trimmed = value.trim();
+            if trimmed == "default" {
+                settings.accent = None;
+            } else if store_core::settings_store::is_strict_accent_hex(trimmed) {
+                settings.accent = Some(trimmed.to_string());
+            } else {
+                return Err(format!(
+                    "invalid accent \"{value}\" — use default or #rrggbb"
+                ));
+            }
+        }
         _ => return Err(format!("unknown setting \"{key}\"")),
     }
     Ok(())
@@ -4791,7 +4810,7 @@ fn run_settings_set(target: Target, key: String, value: String, json_mode: bool)
                      show-tab-branch, show-tab-folders, default-shell, sidebar-width, \
                      agents-view-placement, agents-view-split-height, \
                      switcher-label-local, switcher-label-agents, switcher-label-ssh, \
-                     livebar-enabled, livebar-segments"
+                     livebar-enabled, livebar-segments, accent"
                         .into(),
                 ],
             )
@@ -6083,7 +6102,7 @@ const COMMAND_TABLE: &[CmdSpec] = &[
         dry_run: false,
         notes: &[
             "three worlds (#127): app alive → the LIVE values the UI shows; offline → the chosen store (--desk/--term)",
-            "keys: notifications-enabled, agent-status-enabled, session-restore-enabled, ports-tooltip-enabled, default-launch-mode, show-tab-branch, show-tab-folders, default-shell, sidebar-width, agents-view-placement, agents-view-split-height, switcher-label-local, switcher-label-agents, switcher-label-ssh, livebar-enabled, livebar-segments",
+            "keys: notifications-enabled, agent-status-enabled, session-restore-enabled, ports-tooltip-enabled, default-launch-mode, show-tab-branch, show-tab-folders, default-shell, sidebar-width, agents-view-placement, agents-view-split-height, switcher-label-local, switcher-label-agents, switcher-label-ssh, livebar-enabled, livebar-segments, accent",
             "one key prints its value; no key prints every setting as JSON; unknown key exits 1 with settingNotFound",
         ],
     },
@@ -6097,7 +6116,7 @@ const COMMAND_TABLE: &[CmdSpec] = &[
         dry_run: false,
         notes: &[
             "three worlds (#127): app alive → the SAME path the UI toggle takes (outcomes cannot diverge); offline → the chosen store (--desk/--term)",
-            "booleans are strict true/false; default-launch-mode is gui|tui; default-shell takes a shell or \"auto\"; sidebar-width and agents-view-split-height take pixels or \"auto\"; agents-view-placement is off|docked|separate; switcher-label-* take non-blank text; livebar-segments is a comma-joined list from the 9-segment pool",
+            "booleans are strict true/false; default-launch-mode is gui|tui; default-shell takes a shell or \"auto\"; sidebar-width and agents-view-split-height take pixels or \"auto\"; agents-view-placement is off|docked|separate; switcher-label-* take non-blank text; livebar-segments is a comma-joined list from the 9-segment pool; accent is default|#rrggbb",
             "unknown key exits 1 with settingNotFound, invalid value with badParams (--json mode)",
         ],
     },
