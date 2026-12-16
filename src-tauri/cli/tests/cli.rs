@@ -1004,3 +1004,232 @@ fn import_cmux_malformed_source_names_the_file_and_spares_the_store() {
         "the store is untouched"
     );
 }
+
+// --- v2.1.0 #65: umux import herdr (the cmux twin's CLI sibling) ------------
+//
+// Assumptions encoded here (state-before-RED):
+// - `umux import herdr [--dry-run] [--session FILE] [--worktrees]
+//   [--agent-sessions]` targets a store like every store-touching command
+//   (--desk/--term required); the source is read STRICTLY read-only and
+//   stays byte-identical; `--dry-run` prints the collision-resolved preview
+//   tree (the SAME shape the herdr parity golden carries) and writes
+//   NOTHING; collisions are suffixed ` from herdr`.
+// - The two extras ride the parse flags and import as LAYOUT-ONLY tabs.
+// - The happy paths run off-Windows (the source layout is unobserved there
+//   — the cmux precedent), and the Windows refusal is tested ON Windows
+//   (the twin the cmux suite could not test on its dev platform).
+
+/// Seed the desk store with the herdr parity live state ("Alpha" on purpose
+/// — the import lands "Alpha from herdr").
+fn seed_herdr_parity_live(store_dir: &Path) {
+    let data: WorkspaceData = serde_json::from_str(
+        &std::fs::read_to_string(fixtures_dir().join("herdr-parity-live.json")).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        store_dir.join("workspaces.json"),
+        serialize_config(&data),
+    )
+    .unwrap();
+}
+
+fn herdr_golden() -> serde_json::Value {
+    serde_json::from_str(
+        &std::fs::read_to_string(fixtures_dir().join("herdr-plan-golden.json")).unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+#[cfg(not(windows))]
+fn import_herdr_dry_run_prints_the_plan_and_writes_nothing() {
+    let store = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    seed_herdr_parity_live(store.path());
+    let before = std::fs::read(store.path().join("workspaces.json")).unwrap();
+
+    let (stdout, stderr, code) = run_with_env(
+        store.path(),
+        &[("HOME", home.path())],
+        &[
+            "import", "herdr", "--dry-run", "--desk",
+            "--session", fixtures_dir().join("herdr-session.json").to_str().unwrap(),
+        ],
+    );
+
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    let tree: serde_json::Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|e| panic!("--dry-run prints the plan as JSON ({e}): {stdout}"));
+    assert_eq!(
+        tree,
+        herdr_golden()["preview"],
+        "the CLI plan matches the golden reference tree"
+    );
+    let after = std::fs::read(store.path().join("workspaces.json")).unwrap();
+    assert_eq!(before, after, "--dry-run must not touch the store");
+}
+
+#[test]
+#[cfg(not(windows))]
+fn import_herdr_applies_with_suffixed_collisions_and_consistent_store() {
+    let store = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    seed_herdr_parity_live(store.path());
+
+    let (stdout, stderr, code) = run_with_env(
+        store.path(),
+        &[("HOME", home.path())],
+        &[
+            "import", "herdr", "--desk",
+            "--session", fixtures_dir().join("herdr-session.json").to_str().unwrap(),
+        ],
+    );
+
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert!(stdout.contains("3 workspaces") && stdout.contains("0 groups"), "{stdout}");
+
+    let data = WorkspaceStore::new(store.path().join("workspaces.json")).load();
+    let names: Vec<&str> = data.workspaces.iter().map(|w| w.name.as_str()).collect();
+    assert!(
+        names.iter().filter(|n| **n == "Alpha from herdr").count() == 1,
+        "the collision is suffixed from herdr: {names:?}"
+    );
+    // The store is consistent: the order lists every node exactly once.
+    assert_eq!(
+        data.order.len(),
+        data.workspaces.len() + data.groups.len(),
+        "order covers every node once"
+    );
+}
+
+#[test]
+#[cfg(not(windows))]
+fn import_herdr_leaves_the_herdr_source_byte_identical() {
+    let store = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    let session = source.path().join("session.json");
+    std::fs::copy(fixtures_dir().join("herdr-session.json"), &session).unwrap();
+    let before = sha1_hex(&session);
+
+    let (_, stderr, code) = run_with_env(
+        store.path(),
+        &[("HOME", home.path())],
+        &[
+            "import", "herdr", "--desk",
+            "--session", session.to_str().unwrap(),
+        ],
+    );
+
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert_eq!(sha1_hex(&session), before, "herdr's session store untouched");
+}
+
+#[test]
+#[cfg(not(windows))]
+fn import_herdr_malformed_source_names_the_file_and_spares_the_store() {
+    let store = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    seed_herdr_parity_live(store.path());
+    let before = std::fs::read(store.path().join("workspaces.json")).unwrap();
+    let bad = store.path().join("bad-herdr.json");
+    std::fs::write(&bad, "{ nope").unwrap();
+
+    let (_, stderr, code) = run_with_env(
+        store.path(),
+        &[("HOME", home.path())],
+        &[
+            "import", "herdr", "--desk",
+            "--session", bad.to_str().unwrap(),
+        ],
+    );
+
+    assert_ne!(code, Some(0), "a malformed source must fail");
+    assert!(
+        stderr.contains("herdr") && stderr.contains("malformed"),
+        "the error names herdr: {stderr}"
+    );
+    assert_eq!(
+        std::fs::read(store.path().join("workspaces.json")).unwrap(),
+        before,
+        "the store is untouched"
+    );
+}
+
+#[test]
+#[cfg(not(windows))]
+fn import_herdr_worktrees_flag_imports_the_extra_tabs() {
+    let store = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    seed_herdr_parity_live(store.path());
+
+    let (stdout, stderr, code) = run_with_env(
+        store.path(),
+        &[("HOME", home.path())],
+        &[
+            "import", "herdr", "--desk", "--worktrees",
+            "--session", fixtures_dir().join("herdr-session.json").to_str().unwrap(),
+        ],
+    );
+
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert!(stdout.contains("3 workspaces"), "{stdout}");
+
+    let data = WorkspaceStore::new(store.path().join("workspaces.json")).load();
+    let alpha = data
+        .workspaces
+        .iter()
+        .find(|w| w.name == "Alpha from herdr")
+        .expect("the suffixed Alpha");
+    // 3 pane tabs + 1 worktree tab (the matched entry only).
+    assert_eq!(alpha.tabs.len(), 4, "the worktree checkout lands as a tab");
+    assert!(
+        alpha.tabs.iter().any(|t| t.name.as_deref() == Some("feature/extract")),
+        "the worktree tab is named from its branch: {:?}",
+        alpha.tabs.iter().map(|t| t.name.clone()).collect::<Vec<_>>()
+    );
+    let wt_tab = alpha.tabs.iter().find(|t| t.name.as_deref() == Some("feature/extract")).unwrap();
+    let layout = wt_tab.layout.as_ref().expect("the tab has a layout");
+    if let LayoutNode::Leaf { id } = layout {
+        let panel = alpha
+            .panels
+            .iter()
+            .find(|p| p.id == *id)
+            .expect("the worktree tab's panel record");
+        assert_eq!(
+            panel.working_directory.as_deref(),
+            Some("~/work/alpha-feature"),
+            "the worktree's path is the tab's working directory"
+        );
+    } else {
+        panic!("the tab layout is a leaf");
+    }
+    // Nothing else grew: "My stuff" stays as it was.
+    let mine = data.workspaces.iter().find(|w| w.name == "My stuff").unwrap();
+    assert_eq!(mine.tabs.len(), 1);
+}
+
+#[test]
+#[cfg(windows)]
+fn import_herdr_refuses_on_windows_with_a_clear_message() {
+    let store = tempfile::tempdir().unwrap();
+
+    let (_, stderr, code) = run_with_env(
+        store.path(),
+        &[("HOME", store.path())],
+        &[
+            "import", "herdr", "--desk",
+            "--session", fixtures_dir().join("herdr-session.json").to_str().unwrap(),
+        ],
+    );
+
+    assert_ne!(code, Some(0), "the subcommand must refuse on Windows");
+    assert!(
+        stderr.contains("herdr") && stderr.contains("Windows"),
+        "the refusal names herdr and the platform: {stderr}"
+    );
+    assert!(
+        !store.path().join("workspaces.json").exists(),
+        "the refusal writes nothing"
+    );
+}
