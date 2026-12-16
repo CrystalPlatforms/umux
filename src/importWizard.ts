@@ -135,11 +135,15 @@ export function buildImportPreviewTree(preview: ImportPreview): ImportPreviewNod
 /// list. Nothing is persisted — persistence happens only when the caller
 /// hands `preview.planned` back for real (the dialog keeps this object, so
 /// Apply persists the previewed state verbatim).
+/// `apply` is suffix-parameterized (v2.1.0 plan decision 2): cmux keeps the
+/// default (the `from cmux` wrapper); the herdr descriptor passes
+/// applyHerdrImportPlan so a collision previews as `X from herdr`.
 export function buildImportPreview(
   live: WorkspaceState,
   scopedPlan: CmuxImportPlan,
+  apply: (live: WorkspaceState, plan: CmuxImportPlan) => WorkspaceState = applyImportPlan,
 ): ImportPreview {
-  const planned = applyImportPlan(live, scopedPlan)
+  const planned = apply(live, scopedPlan)
   const liveWsIds = new Set(live.workspaces.map((w) => w.id))
   const liveGroupIds = new Set(live.groups.map((g) => g.id))
   const groupNameOf = (groupId: string | undefined) =>

@@ -28,6 +28,14 @@ import { useEffect, useRef, useState } from 'react'
 // #100: Tabler icons replace the hand-rolled inline SVGs.
 import { IconX } from '@tabler/icons-react'
 import { parseCmuxSources, type CmuxImportPlan } from './cmuxImport'
+// herdr (v2.1.0, story #65): the descriptor mirrors cmuxImportSource — the
+// engine is the TS twin (parse → plan → apply), the preview rides the SAME
+// shared machinery with the `from herdr` suffix.
+import {
+  applyHerdrImportPlan,
+  parseHerdrSources,
+  type HerdrImportOpts,
+} from './herdrImport'
 import {
   buildImportPreview,
   buildImportPreviewTree,
@@ -41,12 +49,27 @@ import type { WorkspaceState } from './workspaces'
 /// The scan outcome: a selectable source for the chooser, or nothing to move.
 export type ImportWizardScan<S> = { kind: 'ready'; selectable: S } | { kind: 'empty' }
 
+/// One DESCRIPTOR-DECLARED extra checkbox (v2.1.0 plan decision 3): the
+/// herdr wizard offers "Worktree checkouts" and "Agent sessions", both
+/// DEFAULT OFF; sources that declare none (cmux, the transfers) render none.
+/// The flags ride the PREVIEW (parse-time), never the apply — the previewed
+/// state is what Apply lands, one computation.
+export type ImportWizardExtra = {
+  key: string
+  label: string
+  testId: string
+}
+
+/// The extras' checkbox state keyed by ImportWizardExtra.key — absent keys
+/// read false (both default OFF).
+export type ImportWizardExtras = Record<string, boolean>
+
 /// One layout-move source: what the dialog reads, previews and lands. `S` is
 /// whatever the scan puts in the chooser's hand (the parsed cmux plan, a raw
 /// store doc) — only the descriptor ever interprets it.
 export type ImportWizardSource<S> = {
   /// The dialog's title (header + aria-label) — "Import from cmux",
-  /// "Import from Terminal", "Export to Terminal".
+  /// "Import from Terminal", "Export to Terminal", "Import from herdr".
   title: string
   scanningText: string
   emptyText: string
@@ -54,9 +77,16 @@ export type ImportWizardSource<S> = {
   /// "<verb> failed: … Nothing was changed."
   failureLabel: string
   scan: () => Promise<ImportWizardScan<S>>
-  preview: (selectable: S, scope: ImportScope) => Promise<ImportPreview>
+  preview: (
+    selectable: S,
+    scope: ImportScope,
+    extras: ImportWizardExtras,
+  ) => Promise<ImportPreview>
   apply: (planned: WorkspaceState) => void | Promise<void>
   onClose: () => void
+  /// Declared extra checkboxes, rendered below the four categories —
+  /// only for sources that declare them.
+  extras?: ReadonlyArray<ImportWizardExtra>
 }
 
 const SCOPE_ITEMS: Array<{
@@ -78,6 +108,9 @@ export function ImportWizard<S>({ source }: { source: ImportWizardSource<S> }) {
   const [phase, setPhase] = useState<'scanning' | 'ready' | 'error' | 'empty'>('scanning')
   const [errorText, setErrorText] = useState('')
   const [scope, setScope] = useState<ImportScope>(fullImportScope)
+  // The descriptor-declared extras (both default OFF — absent keys read
+  // false): flipping one re-runs the preview, same as a category flip.
+  const [extras, setExtras] = useState<ImportWizardExtras>({})
   const [previewResult, setPreviewResult] = useState<ImportPreview | null>(null)
   const [applying, setApplying] = useState(false)
   // The descriptor rides a ref: the dialog mounts fresh on every open, so the
@@ -111,15 +144,16 @@ export function ImportWizard<S>({ source }: { source: ImportWizardSource<S> }) {
     }
   }, [])
 
-  // The live preview: recomputed on every scope flip of the ready phase. A
-  // slow response never outlives a newer one (the LAST call wins), and a
-  // failed one lands the failure phase — nothing has been written.
+  // The live preview: recomputed on every scope flip (and every extras
+  // flip, v2.1.0) of the ready phase. A slow response never outlives a
+  // newer one (the LAST call wins), and a failed one lands the failure
+  // phase — nothing has been written.
   useEffect(() => {
     if (phase !== 'ready' || selectableRef.current == null) return
     const seq = ++seqRef.current
     let alive = true
     sourceRef.current
-      .preview(selectableRef.current, scope)
+      .preview(selectableRef.current, scope, extras)
       .then((p) => {
         if (alive && seq === seqRef.current) setPreviewResult(p)
       })
@@ -132,7 +166,7 @@ export function ImportWizard<S>({ source }: { source: ImportWizardSource<S> }) {
     return () => {
       alive = false
     }
-  }, [phase, scope])
+  }, [phase, scope, extras])
 
   // Escape closes — the app's one "back out" reflex (same as Settings).
   useEffect(() => {
@@ -226,6 +260,24 @@ export function ImportWizard<S>({ source }: { source: ImportWizardSource<S> }) {
                       checked={scope[item.key]}
                       onChange={(e) =>
                         setScope((s) => ({ ...s, [item.key]: e.target.checked }))
+                      }
+                    />
+                    {item.label}
+                  </label>
+                ))}
+                {/* Descriptor-declared extras (v2.1.0): rendered ONLY for
+                    sources that declare them (cmux and the transfers render
+                    none and behave byte-identically to before). Both default
+                    OFF; the extras import as LAYOUT ONLY — extra named tabs
+                    with their recorded paths, nothing spawned. */}
+                {(source.extras ?? []).map((item) => (
+                  <label key={item.key} className="import-wizard__check">
+                    <input
+                      type="checkbox"
+                      data-testid={item.testId}
+                      checked={extras[item.key] === true}
+                      onChange={(e) =>
+                        setExtras((x) => ({ ...x, [item.key]: e.target.checked }))
                       }
                     />
                     {item.label}
@@ -329,6 +381,65 @@ export function cmuxImportSource({
     },
     preview: async (plan, scope) =>
       buildImportPreview(liveState, scopeImportPlan(plan, scope)),
+    apply: (planned) => onApply(planned),
+    onClose,
+  }
+}
+
+/// The herdr descriptor (v2.1.0, story #65): scan reads herdr's saved
+/// session store through the shell's read-only invoke and parses it with
+/// the DEFAULT flags (a malformed PRESENT file rejects → the failure
+/// state); the selectable is the RAW session string, so the preview can
+/// re-parse cheaply with the opt-in flags derived from the checkbox state
+/// (preview is pure — the dialog's last-call-wins guard covers churn).
+/// The extras import as LAYOUT ONLY: one more named tab per matching
+/// worktree/agent-session entry, its recorded path as the working
+/// directory — nothing is spawned, no Storestation session is created.
+/// The preview applies through the shared machinery with the `from herdr`
+/// collision suffix, so what the user previews is what lands.
+export function herdrImportSource({
+  liveState,
+  onReadSources,
+  onApply,
+  onClose,
+}: {
+  liveState: WorkspaceState
+  onReadSources: () => Promise<{ session: string | null }>
+  onApply: (planned: WorkspaceState) => void
+  onClose: () => void
+}): ImportWizardSource<string | null> {
+  const extraFlags = (extras: ImportWizardExtras): HerdrImportOpts => ({
+    worktreeCheckouts: extras['worktrees'] === true,
+    agentSessions: extras['agentSessions'] === true,
+  })
+  return {
+    title: 'Import from herdr',
+    scanningText: 'Scanning herdr…',
+    emptyText: 'Nothing to import — no herdr data found.',
+    failureLabel: 'Import',
+    extras: [
+      { key: 'worktrees', label: 'Worktree checkouts', testId: 'wizard-extra-worktrees' },
+      { key: 'agentSessions', label: 'Agent sessions', testId: 'wizard-extra-agent-sessions' },
+    ],
+    scan: async () => {
+      const sources = await onReadSources()
+      const session = sources.session ?? null
+      const plan = parseHerdrSources(session, {
+        worktreeCheckouts: false,
+        agentSessions: false,
+      })
+      return plan.workspaces.length === 0
+        ? { kind: 'empty' }
+        : { kind: 'ready', selectable: session }
+    },
+    preview: async (session, scope, extras) => {
+      const plan = parseHerdrSources(session, extraFlags(extras))
+      return buildImportPreview(
+        liveState,
+        scopeImportPlan(plan, scope),
+        applyHerdrImportPlan,
+      )
+    },
     apply: (planned) => onApply(planned),
     onClose,
   }

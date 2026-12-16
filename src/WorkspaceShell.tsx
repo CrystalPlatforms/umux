@@ -140,6 +140,7 @@ import { CloseConfirmDialog } from './CloseConfirmDialog'
 import {
   ImportWizard,
   cmuxImportSource,
+  herdrImportSource,
   type ImportWizardSource,
 } from './ImportWizardDialog'
 import { scopeWorkspaceState, type TransferSourceState } from './transferWizard'
@@ -1978,7 +1979,7 @@ export function WorkspaceShell() {
   // backend, which writes the TERM store (it has no live owner). A failed
   // scan, preview or export shows the wizard's failure state — never
   // silence.
-  type TransferWizardKind = 'cmux' | 'transfer-import' | 'transfer-export'
+  type TransferWizardKind = 'cmux' | 'herdr' | 'transfer-import' | 'transfer-export'
   const [wizardKind, setWizardKind] = useState<TransferWizardKind>('cmux')
 
   const transferWizardSource = (
@@ -5240,6 +5241,10 @@ export function WorkspaceShell() {
             setWizardKind('cmux')
             setWizardOpen(true)
           }}
+          onHerdrWizard={() => {
+            setWizardKind('herdr')
+            setWizardOpen(true)
+          }}
           onTransferWizard={(direction) => {
             setWizardKind(direction === 'import' ? 'transfer-import' : 'transfer-export')
             setWizardOpen(true)
@@ -5376,6 +5381,22 @@ export function WorkspaceShell() {
           source={cmuxImportSource({
             liveState: stateRef.current,
             onReadSources: readWizardSources,
+            onApply: applyWizardState,
+            onClose: () => setWizardOpen(false),
+          })}
+        />
+      )}
+      {/* The herdr import wizard (v2.1.0, story #65): the SAME one-computation
+          dialog, the herdr descriptor. The read is the read-only bridge
+          (#158's read_herdr_import_sources — { session: string | null });
+          Apply persists exactly the previewed state and closes Settings
+          beside the wizard, the cmux mount's twin. */}
+      {wizardOpen && wizardKind === 'herdr' && (
+        <ImportWizard
+          source={herdrImportSource({
+            liveState: stateRef.current,
+            onReadSources: () =>
+              invoke<{ session: string | null }>('read_herdr_import_sources'),
             onApply: applyWizardState,
             onClose: () => setWizardOpen(false),
           })}

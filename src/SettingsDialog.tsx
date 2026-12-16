@@ -249,6 +249,7 @@ export function SettingsDialog({
   onClose,
   onOpenSettingsFile,
   onImportWizard,
+  onHerdrWizard,
   onResetAll,
   updates,
   appVersion,
@@ -278,6 +279,10 @@ export function SettingsDialog({
   // renders from WorkspaceShell; Apply closes BOTH dialogs, so this
   // component stays invoke-free with no outcome line of its own.
   onImportWizard?: () => void
+  // The "from herdr" menu item (v2.1.0, story #65): the same contract as
+  // onImportWizard, the same Windows gating (herdr's file layout is not
+  // observed there — the recorded cmux precedent, one line to revert).
+  onHerdrWizard?: () => void
   // Factory reset (#74): clicking asks the parent to wipe EVERY umux state
   // file and relaunch first-run clean. Presentational here — the invoke and
   // the relaunch live in WorkspaceShell. The button arms on the FIRST click
@@ -1142,6 +1147,23 @@ export function SettingsDialog({
                             }}
                           >
                             from cmux
+                          </button>
+                        )}
+                        {/* v2.1.0 (story #65): the herdr import beside cmux,
+                            the SAME Windows gating (hidden until herdr's
+                            file layout is observed there — the recorded
+                            cmux precedent; one line to revert). */}
+                        {onHerdrWizard != null && !isWindowsPlatform() && (
+                          <button
+                            className="menu-item"
+                            role="menuitem"
+                            data-testid="import-herdr"
+                            onClick={() => {
+                              setImportOpen(false)
+                              onHerdrWizard()
+                            }}
+                          >
+                            from herdr
                           </button>
                         )}
                         {onTransferWizard != null && (
