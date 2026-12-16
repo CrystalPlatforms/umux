@@ -145,6 +145,8 @@ import {
 import { scopeWorkspaceState, type TransferSourceState } from './transferWizard'
 import type { ImportPreview, ImportPreviewGroup } from './importWizard'
 import { coerceSettings, defaultSettings, type Settings } from './settings'
+// #139 (v2.1.0): the accent setting paints the root custom properties.
+import { applyAccentVars } from './accent'
 import {
   detectShells,
   newTabArrowVisible,
@@ -1824,6 +1826,16 @@ export function WorkspaceShell() {
   useEffect(() => {
     setSidebarWidth(settings.sidebarWidth)
   }, [settings.sidebarWidth])
+
+  // Accent (#139, v2.1.0): the setting paints the ROOT custom properties —
+  // --accent, --accent-soft (.14), --accent-line (.55) and the
+  // luminance-chosen --on-accent — so every accent surface follows
+  // immediately; 'default' removes the overrides and the stylesheet's blue
+  // rules again. Colored items keep precedence with no per-component work
+  // (their local custom properties outrank the root ones).
+  useEffect(() => {
+    applyAccentVars(document.documentElement.style, settings.accent)
+  }, [settings.accent])
 
   // The docked Agents View split seeds from the same settings fetch (F5):
   // null = the CSS default height.

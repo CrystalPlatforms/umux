@@ -2153,6 +2153,87 @@ body.is-dragging * {
   border-bottom: none;
 }
 
+/* Accent picker (issue 139, v2.1.0): the eight palette swatches + the Custom
+   native input + Default, wrapped beside the row text; the picked swatch
+   wears a ring so the state reads at a glance. */
+.accent-picker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.accent-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.accent-swatch__fill {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+}
+
+.accent-swatch.is-picked .accent-swatch__fill {
+  box-shadow: 0 0 0 2px var(--bg-input), 0 0 0 4px var(--accent);
+}
+
+/* The Custom entry: the native color input IS the swatch (same contract as
+   the color menu's Custom dot, issue 163); the browser chrome is stripped. */
+.accent-swatch--custom {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 2px;
+  background: none;
+}
+
+.accent-swatch--custom::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.accent-swatch--custom::-webkit-color-swatch {
+  border: 1px solid var(--border-soft);
+  border-radius: 50%;
+}
+
+.accent-swatch--custom::-moz-color-swatch {
+  border: 1px solid var(--border-soft);
+  border-radius: 50%;
+}
+
+/* Default: a swatch with a diagonal split (the "off" gesture), like the
+   none-dot in the color menus. */
+.accent-swatch--default .accent-swatch__fill--default {
+  background: linear-gradient(
+    135deg,
+    transparent 0 44%,
+    var(--text-dim) 44% 56%,
+    transparent 56%
+  ), var(--accent);
+}
+
+/* The live preview swatch: the current accent fill with the on-accent ink. */
+.accent-swatch__preview {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  margin-left: 4px;
+}
+
 .settings-row__text {
   display: flex;
   flex-direction: column;

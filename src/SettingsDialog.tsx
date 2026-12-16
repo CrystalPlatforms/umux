@@ -37,6 +37,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 // #100: Tabler icons replace the hand-rolled inline SVGs (named imports,
 // tree-shaken; sizes stay with the per-context CSS rules).
 import { IconX } from '@tabler/icons-react'
+import { COLOR_PALETTE } from './workspaces'
+// #139 (v2.1.0): the accent's on-color derivation feeds the preview swatch.
+import { DEFAULT_ACCENT, onAccentFor } from './accent'
 import { defaultSettings, LIVEBAR_SEGMENTS, type Settings } from './settings'
 import { isMacosPlatform, isWindowsPlatform } from './importWizard'
 import { downloadProgressText, type UpdateState } from './updater'
@@ -815,6 +818,87 @@ export function SettingsDialog({
           testId="toggle-show-tab-folders"
           onToggle={(next) => onChange({ showTabFolders: next })}
         />
+
+        {/* Accent color (#139, v2.1.0): the color every color-less surface
+            follows — the eight palette swatches, the native Custom picker
+            (the SAME uncontrolled-input contract as the color menu's
+            Custom entry, issue 163), and Default (the stylesheet's blue).
+            The pick reports through the usual onChange round-trip; the
+            shell applies the root variables (--accent / --accent-soft /
+            --accent-line / --on-accent), immediately, no restart. A
+            workspace/tab/group carrying its own color keeps it (item color
+            > global accent, structurally in place). */}
+        <div className="settings-row" data-testid="accent-section">
+          <div className="settings-row__text">
+            <span className="settings-row__label">Accent color</span>
+            <span className="settings-row__description">
+              The color rails, highlights and buttons follow.
+            </span>
+          </div>
+          <div className="accent-picker" role="radiogroup" aria-label="Accent color">
+            {COLOR_PALETTE.map((c) => (
+              <button
+                key={c.hex}
+                type="button"
+                className={`accent-swatch${settings.accent === c.hex ? ' is-picked' : ''}`}
+                aria-label={`Accent ${c.name}`}
+                title={c.name}
+                aria-pressed={settings.accent === c.hex}
+                data-testid={`accent-${c.hex}`}
+                onClick={() => onChange({ accent: c.hex })}
+              >
+                <span className="accent-swatch__fill" style={{ background: c.hex }} />
+              </button>
+            ))}
+            {/* Custom: the native <input type="color"> (emits exactly
+                lowercase #rrggbb), uncontrolled and reset after every pick
+                so re-picking the current color still fires change. */}
+            <input
+              type="color"
+              className={`accent-swatch accent-swatch--custom${settings.accent !== 'default' && settings.accent !== DEFAULT_ACCENT ? ' is-picked' : ''}`}
+              aria-label="Accent Custom"
+              title="Custom"
+              defaultValue={DEFAULT_ACCENT}
+              data-testid="accent-custom"
+              onChange={(e) => {
+                const hex = e.currentTarget.value
+                e.currentTarget.value = DEFAULT_ACCENT
+                onChange({ accent: hex })
+              }}
+            />
+            {/* Default: clears to the stylesheet's blue. */}
+            <button
+              type="button"
+              className={`accent-swatch accent-swatch--default${settings.accent === 'default' ? ' is-picked' : ''}`}
+              aria-label="Accent Default"
+              title="Default"
+              aria-pressed={settings.accent === 'default'}
+              data-testid="accent-default"
+              onClick={() => onChange({ accent: 'default' })}
+            >
+              <span
+                className="accent-swatch__fill accent-swatch__fill--default"
+                style={{ background: DEFAULT_ACCENT }}
+              />
+            </button>
+            {/* Live preview: what the current accent paints (fill + the
+                on-accent ink the luminance helper picks). */}
+            <span
+              className="accent-swatch__preview"
+              data-testid="accent-preview"
+              title="Current accent"
+              style={{
+                background:
+                  settings.accent === 'default' ? DEFAULT_ACCENT : settings.accent,
+                color: onAccentFor(
+                  settings.accent === 'default' ? DEFAULT_ACCENT : settings.accent,
+                ),
+              }}
+            >
+              Aa
+            </span>
+          </div>
+        </div>
 
         {/* Agents View placement (#135, v2.0.0): ONE choice — off (the
             default; the sidebar behaves exactly as before), a docked split

@@ -59,6 +59,13 @@ export type Settings = {
   // ordered segment config: one list drives the panel rows, the tray menu
   // labels and the Settings preview (plan decision 8).
   livebar: { enabled: boolean; segments: string[] }
+  // #139 (v2.1.0): the global accent color — 'default' (the stylesheet's
+  // blue, the Rust store's None) or a STRICT lowercase #rrggbb every accent
+  // surface follows. Junk on the wire coerces to 'default' on LOAD
+  // (coerceSettings, mirroring the Rust junk-tolerant deserialize); SET is
+  // strict (applySettingByKey's 'accent' case, the CLI's twin). The root
+  // variables land through src/accent.ts.
+  accent: 'default' | string
 }
 
 // The Livebar's 9-segment pool (plan decision 5) — the same names the Rust
@@ -81,6 +88,15 @@ const DEFAULT_LIVEBAR_SEGMENTS = ['agent-status', 'workspace', 'folder']
 
 // The switcher labels' defaults (#130).
 const DEFAULT_SWITCHER_LABELS = { local: 'Local', agents: 'Agents', ssh: 'SSH' }
+
+/// The strict lowercase `#rrggbb` test — the ONLY accepted `accent` value
+/// shape, on both the load and the set path. The TS twin of the Rust
+/// settings_store's `is_strict_accent_hex` (7 chars, `#`, six LOWERCASE hex
+/// digits — an uppercase file falls back to the default blue, never to a
+/// broken accent).
+export function isStrictAccentHex(value: string): boolean {
+  return /^#[0-9a-f]{6}$/.test(value)
+}
 
 /// The Livebar segment coercion shared by coerceSettings (load) — a list is
 /// filtered to the known 9 with first-occurrence order kept and duplicates
@@ -113,6 +129,7 @@ export const defaultSettings: Settings = {
   agentsViewSplitHeight: null,
   switcherLabels: { ...DEFAULT_SWITCHER_LABELS },
   livebar: { enabled: true, segments: [...DEFAULT_LIVEBAR_SEGMENTS] },
+  accent: 'default',
 }
 
 /// Coerce an unknown invoke payload into a complete Settings object: missing
@@ -192,6 +209,15 @@ export function coerceSettings(raw: unknown): Settings {
       enabled: r.livebar?.enabled !== false,
       segments: coerceLivebarSegments(r.livebar?.segments),
     },
+    // #139 (v2.1.0): junk-tolerant load — only a strict lowercase #rrggbb
+    // survives; a non-string, a null, `default` itself or ANY junk (an
+    // uppercase hex, a shorthand, garbage) loads as 'default' (the
+    // stylesheet's blue), mirroring the Rust deserialize. One junk field
+    // never resets every setting — the sidebarWidth lesson.
+    accent:
+      typeof r.accent === 'string' && isStrictAccentHex(r.accent)
+        ? r.accent
+        : 'default',
   }
 }
 
@@ -225,6 +251,9 @@ export const SETTING_KEYS: ReadonlyArray<string> = [
   'switcher-label-ssh',
   'livebar-enabled',
   'livebar-segments',
+  // #139 (v2.1.0): the accent key joins the CLI/app mapping (one mapping —
+  // the v1.8.0 rule); the Rust CLI defines the same contract.
+  'accent',
 ]
 
 export type SettingError = {
@@ -433,6 +462,28 @@ export function applySettingByKey(
         value: seen.join(','),
       }
     }
+    // #139 (v2.1.0): strict on SET — 'default' clears back to the
+    // stylesheet's blue, otherwise only a strict lowercase #rrggbb
+    // persists; junk is refused naming the two valid shapes. (The
+    // junk-tolerant coercion to 'default' is the LOAD path's job —
+    // coerceSettings — exactly the Rust settings_store's split.)
+    case 'accent': {
+      const trimmed = value.trim()
+      if (trimmed === 'default') {
+        return { ok: true, patch: { accent: 'default' }, value: 'default' }
+      }
+      if (isStrictAccentHex(trimmed)) {
+        return { ok: true, patch: { accent: trimmed }, value: trimmed }
+      }
+      return {
+        ok: false,
+        error: {
+          code: 'badParams',
+          message: `invalid accent "${value}" — use default or #rrggbb`,
+          next: [],
+        },
+      }
+    }
     default:
       return {
         ok: false,
@@ -483,6 +534,8 @@ export function readSettingByKey(settings: Settings, key: string): string | null
       return String(settings.livebar.enabled)
     case 'livebar-segments':
       return settings.livebar.segments.join(',')
+    case 'accent':
+      return settings.accent
     default:
       return null
   }
