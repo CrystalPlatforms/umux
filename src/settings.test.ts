@@ -503,3 +503,97 @@ describe('readSettingByKey: `settings get` agreement', () => {
     expect(readSettingByKey(defaultSettings, 'analytics-enabled')).toBeNull()
   })
 })
+
+// --- v2.1.0 (#139): the accent key --------------------------------------------
+//
+// The value model is the Rust settings_store's (plan decision 8): 'default'
+// (the Rust None — the stylesheet's blue) or a STRICT lowercase #rrggbb.
+// SET is strict (junk refused naming the two valid shapes); LOAD is
+// junk-tolerant (any junk coerces to 'default', never a broken accent) —
+// exactly the Rust deserialize's split. One junk field never resets the
+// other settings (the sidebarWidth lesson).
+import { isStrictAccentHex } from './settings'
+
+describe('the accent key (#139, v2.1.0)', () => {
+  it('the default is the stylesheet\'s blue (the Rust None)', () => {
+    expect(defaultSettings.accent).toBe('default')
+  })
+
+  it('isStrictAccentHex accepts ONLY a lowercase #rrggbb', () => {
+    expect(isStrictAccentHex('#6aa0ff')).toBe(true)
+    expect(isStrictAccentHex('#2f7d52')).toBe(true)
+    expect(isStrictAccentHex('#6AA0FF')).toBe(false) // uppercase falls back…
+    expect(isStrictAccentHex('#6aa0f')).toBe(false) // …a shorthand…
+    expect(isStrictAccentHex('#6aa0ff0')).toBe(false) // …seven digits…
+    expect(isStrictAccentHex('6aa0ff')).toBe(false) // …no hash…
+    expect(isStrictAccentHex('')).toBe(false)
+  })
+
+  it('coerceSettings: a strict lowercase hex survives the load', () => {
+    expect(coerceSettings({ accent: '#2f7d52' }).accent).toBe('#2f7d52')
+    expect(coerceSettings({ accent: 'default' }).accent).toBe('default')
+  })
+
+  it('coerceSettings: ANY junk loads as default (never a broken accent)', () => {
+    expect(coerceSettings({ accent: '#6AA0FF' }).accent).toBe('default')
+    expect(coerceSettings({ accent: '#6aa0f' }).accent).toBe('default')
+    expect(coerceSettings({ accent: 'blue' }).accent).toBe('default')
+    expect(coerceSettings({ accent: 42 }).accent).toBe('default')
+    expect(coerceSettings({ accent: null }).accent).toBe('default')
+    expect(coerceSettings({}).accent).toBe('default') // a pre-#139 file
+  })
+
+  it('one junk accent never resets the other settings', () => {
+    const loaded = coerceSettings({
+      notificationsEnabled: false,
+      showTabFolders: true,
+      sidebarWidth: 312,
+      accent: '#NOPE',
+    })
+    expect(loaded.accent).toBe('default')
+    expect(loaded.notificationsEnabled).toBe(false)
+    expect(loaded.showTabFolders).toBe(true)
+    expect(loaded.sidebarWidth).toBe(312)
+  })
+
+  it("applySettingByKey: 'default' clears back to the stylesheet's blue", () => {
+    expect(applySettingByKey('accent', 'default')).toEqual({
+      ok: true,
+      patch: { accent: 'default' },
+      value: 'default',
+    })
+  })
+
+  it('applySettingByKey: a strict lowercase hex persists verbatim', () => {
+    expect(applySettingByKey('accent', '#2f7d52')).toEqual({
+      ok: true,
+      patch: { accent: '#2f7d52' },
+      value: '#2f7d52',
+    })
+    // The value is trimmed — a CLI hand-typing spaces still lands strict.
+    expect(applySettingByKey('accent', '  #2f7d52  ')).toEqual({
+      ok: true,
+      patch: { accent: '#2f7d52' },
+      value: '#2f7d52',
+    })
+  })
+
+  it('applySettingByKey: junk is REFUSED naming the two valid shapes (strict on SET)', () => {
+    for (const junk of ['#2F7D52', 'blue', '#2f7d5', '']) {
+      const out = applySettingByKey('accent', junk)
+      expect(out.ok, JSON.stringify(junk)).toBe(false)
+      if (!out.ok) {
+        expect(out.error.code).toBe('badParams')
+        expect(out.error.message).toContain('use default or #rrggbb')
+      }
+    }
+  })
+
+  it('the accent key joins the CLI/app mapping and round-trips through get', () => {
+    expect(SETTING_KEYS).toContain('accent')
+    const s = { ...defaultSettings, accent: '#2f7d52' }
+    expect(readSettingByKey(s, 'accent')).toBe('#2f7d52')
+    expect(readSettingByKey({ ...s, accent: 'default' }, 'accent')).toBe('default')
+    expect(readAllSettings(s)['accent']).toBe('#2f7d52')
+  })
+})

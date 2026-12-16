@@ -52,4 +52,26 @@ describe('NotificationMuteButton', () => {
     fireEvent.click(getByRole('button'))
     expect(onToggle).toHaveBeenCalledTimes(1)
   })
+
+  // T3 (#100, v2.1.0 — the bell PAIR carries the state): the muted state
+  // renders Tabler's IconBellOff, the audible state IconBell — the icon
+  // itself is the indicator (the old CSS strike-through is gone). Tabler
+  // names each icon in its class list (`tabler-icon tabler-icon-<name>`),
+  // so the pair is asserted through the exact class, never a substring
+  // (bell-off STARTS with bell). Still exactly one svg element per button.
+  it('renders IconBellOff when muted and IconBell when audible (the bell pair)', () => {
+    const muted = render(
+      <NotificationMuteButton muted={true} onToggle={() => {}} />,
+    ).container
+    expect(muted.querySelector('svg.tabler-icon-bell-off')).not.toBeNull()
+    expect(muted.querySelector('svg.tabler-icon-bell:not(.tabler-icon-bell-off)')).toBeNull()
+    expect(muted.querySelectorAll('svg')).toHaveLength(1)
+
+    const audible = render(
+      <NotificationMuteButton muted={false} onToggle={() => {}} />,
+    ).container
+    expect(audible.querySelector('svg.tabler-icon-bell:not(.tabler-icon-bell-off)')).not.toBeNull()
+    expect(audible.querySelector('svg.tabler-icon-bell-off')).toBeNull()
+    expect(audible.querySelectorAll('svg')).toHaveLength(1)
+  })
 })

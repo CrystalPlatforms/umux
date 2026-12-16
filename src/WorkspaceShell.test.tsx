@@ -5936,3 +5936,122 @@ describe('sidebar switcher follows the agents placement (#152 round 4)', () => {
     expect(screen.queryByTestId('agents-view')).toBeNull()
   })
 })
+
+// --- The Custom color entry in the color picker (issue 163 / #140) ------------
+//
+// Assumptions encoded by these tests:
+//  - The picker gains a "Custom…" entry: a native <input type="color">
+//    wrapped in a label row — an arbitrary lowercase #rrggbb beside the
+//    fixed eight (the PO's supersede of v1.5.0's palette-only rule).
+//  - The pick lands through the SAME shared handler as the palette rows:
+//    picking persists via save_workspaces; the entry reads
+//    "Custom (picked — again to clear)" while the node wears an
+//    off-palette color; re-picking the node's own custom color CLEARS it
+//    (the palette rows' toggle semantics, verbatim).
+//  - The input is uncontrolled and RESET to its seed after every pick, so
+//    re-picking the node's current color fires change again (native inputs
+//    only fire when the value moves).
+describe('workspace colors: the Custom color entry (issue 163 / #140)', () => {
+  const CUSTOM_SEED = '#6aa0ff' // CUSTOM_COLOR_SEED — the stylesheet's accent blue
+
+  const seedTwo = (betaColor?: string) => {
+    invokeMock.mockReset()
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_workspaces')
+        return Promise.resolve({
+          workspaces: [
+            { id: 'ws-1', name: 'alpha' },
+            betaColor != null
+              ? { id: 'ws-2', name: 'beta', color: betaColor }
+              : { id: 'ws-2', name: 'beta' },
+          ],
+        })
+      return Promise.resolve(undefined)
+    })
+  }
+
+  const openColorPicker = async () => {
+    fireEvent.contextMenu(screen.getByTestId('workspace-row-ws-2'))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^color$/i }))
+  }
+
+  const customRow = () => screen.getByRole('menuitem', { name: /set a custom color/i })
+  const customInput = () =>
+    customRow().querySelector('input[type="color"]') as HTMLInputElement
+
+  it('the picker offers the Custom entry as a native color input, reading "Custom…"', async () => {
+    seedTwo()
+    render(<WorkspaceShell />)
+    await waitFor(() =>
+      expect(screen.getByText('beta', { selector: '.workspace-name' })).toBeInTheDocument(),
+    )
+
+    await openColorPicker()
+
+    expect(customInput().getAttribute('type')).toBe('color')
+    expect(customInput().value).toBe(CUSTOM_SEED) // the uncontrolled seed
+    expect(customRow().textContent).toContain('Custom…')
+  })
+
+  it('a palette-colored node keeps the label at "Custom…" (no is-picked flip)', async () => {
+    seedTwo('#ec4899') // pink — an exact palette entry
+    render(<WorkspaceShell />)
+    await waitFor(() =>
+      expect(screen.getByText('beta', { selector: '.workspace-name' })).toBeInTheDocument(),
+    )
+
+    await openColorPicker()
+    expect(customRow().textContent).toContain('Custom…')
+    expect(customRow().textContent).not.toContain('again to clear')
+  })
+
+  it('picking a custom color persists it and flips the label to "picked — again to clear"', async () => {
+    seedTwo()
+    render(<WorkspaceShell />)
+    await waitFor(() =>
+      expect(screen.getByText('beta', { selector: '.workspace-name' })).toBeInTheDocument(),
+    )
+
+    await openColorPicker()
+    fireEvent.change(customInput(), { target: { value: '#123456' } })
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        'save_workspaces',
+        expect.objectContaining({
+          workspaces: [
+            expect.objectContaining({ id: 'ws-1', name: 'alpha' }),
+            expect.objectContaining({ id: 'ws-2', name: 'beta', color: '#123456' }),
+          ],
+        }),
+      ),
+    )
+    // A pick CLOSES the menu (the shared handler's contract); the label's
+    // new state is read on the REOPENED picker.
+    expect(screen.queryByRole('menuitem', { name: /set a custom color/i })).toBeNull()
+    await openColorPicker()
+    expect(customRow().textContent).toContain('Custom (picked — again to clear)')
+    // The input reset to the seed after the pick — the re-pick can fire again.
+    expect(customInput().value).toBe(CUSTOM_SEED)
+  })
+
+  it('re-picking the SAME custom color clears it (the toggle)', async () => {
+    seedTwo('#123456') // the node already wears an off-palette custom
+    render(<WorkspaceShell />)
+    await waitFor(() =>
+      expect(screen.getByText('beta', { selector: '.workspace-name' })).toBeInTheDocument(),
+    )
+
+    await openColorPicker()
+    expect(customRow().textContent).toContain('Custom (picked — again to clear)')
+    fireEvent.change(customInput(), { target: { value: '#123456' } })
+
+    await waitFor(() => {
+      const calls = invokeMock.mock.calls.filter((c) => c[0] === 'save_workspaces')
+      const last = calls[calls.length - 1][1] as {
+        workspaces: Array<Record<string, unknown>>
+      }
+      expect(last.workspaces[1]).not.toHaveProperty('color')
+    })
+  })
+})
