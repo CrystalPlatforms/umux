@@ -6,6 +6,9 @@ pub mod cmux_import;
 // the live-state bridge to the frontend.
 pub mod gateway_service;
 pub mod git_branch;
+// v2.1.0 (#66): the herdr importer's read-only source bridge — herdr's
+// session file's contents handed to the wizard as strings, never written.
+pub mod herdr_import;
 // v2.0.0 (#147): the umux Livebar backend — tray/menu-bar icon, the native
 // menu mirror of the agent stream (coalesced rebuilds), and the panel
 // window's lifecycle.
@@ -2399,6 +2402,7 @@ pub fn run() {
             open_settings_file,
             updater_status,
             cmux_import::read_cmux_import_sources,
+            herdr_import::read_herdr_import_sources,
         ]);
 
     // Issue #66: in-app updates. The updater plugin serves `check()` to the
