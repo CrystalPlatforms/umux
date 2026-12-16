@@ -42,6 +42,14 @@
      :active; reduced motion sets it to 1 (no movement, color feedback only). */
   --press-scale: 0.97;
 
+  /* The press RETURN is a spring (issue 162, story #101's standing rule): one
+     shared overshoot bezier — on release a control springs back past rest
+     and settles, like a physical button uncompressing. Every press
+     `transform` transition references this token (retuning the feel is one
+     line in :root); reduced motion never sees movement at all
+     (--press-scale: 1). */
+  --press-ease: cubic-bezier(0.34, 1.56, 0.64, 1);
+
   /* Uniform control sizes (#39 follow-up): one token per control kind, so
      same-looking controls can never drift to different sizes. */
   --control-size: 26px; /* standard icon buttons (chrome controls) */
@@ -214,7 +222,7 @@ body {
   color: var(--on-accent);
   cursor: pointer;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
-  transition: filter 0.12s ease, transform 0.1s ease-out;
+  transition: filter 0.12s ease, transform 0.2s var(--press-ease);
 }
 
 .sidebar-expand:active {
@@ -244,7 +252,7 @@ body {
   background: transparent;
   color: var(--text-dim);
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease, transform 0.1s ease-out;
+  transition: background 0.12s ease, color 0.12s ease, transform 0.2s var(--press-ease);
 }
 
 .icon-btn:hover {
@@ -276,7 +284,7 @@ body {
   background: transparent;
   color: var(--text-dim);
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease, transform 0.1s ease-out;
+  transition: background 0.12s ease, color 0.12s ease, transform 0.2s var(--press-ease);
 }
 
 .mute-button:hover {
@@ -340,7 +348,7 @@ body {
   font-weight: 600;
   font-size: var(--text-sm);
   cursor: pointer;
-  transition: filter 0.12s ease, transform 0.1s ease-out;
+  transition: filter 0.12s ease, transform 0.2s var(--press-ease);
 }
 
 .btn-primary:active {
@@ -385,7 +393,7 @@ body {
   position: relative;
   flex: 1 1 0;
   min-width: 0;
-  transition: background 0.1s ease, color 0.1s ease;
+  transition: background 0.1s ease, color 0.1s ease, transform 0.2s var(--press-ease);
 }
 
 .view-tab:hover {
@@ -493,7 +501,7 @@ body {
   gap: 6px;
   padding: 8px 12px;
   cursor: pointer;
-  transition: background 0.1s ease, color 0.1s ease;
+  transition: background 0.1s ease, color 0.1s ease, transform 0.2s var(--press-ease);
 }
 
 .agents-header:hover {
@@ -561,7 +569,7 @@ body {
   border-bottom: 1px solid transparent;
   cursor: pointer;
   text-align: left;
-  transition: background 0.1s ease, color 0.1s ease;
+  transition: background 0.1s ease, color 0.1s ease, transform 0.2s var(--press-ease);
 }
 
 .agents-row:hover {
@@ -739,7 +747,7 @@ body {
   padding: 4px 10px;
   border-radius: 999px;
   cursor: pointer;
-  transition: background 0.1s ease, color 0.1s ease;
+  transition: background 0.1s ease, color 0.1s ease, transform 0.2s var(--press-ease);
 }
 
 .livebar-pool-chip:hover {
@@ -922,7 +930,7 @@ body {
   border-radius: var(--radius-sm);
   cursor: pointer;
   color: var(--text-dim);
-  transition: background 0.1s ease, color 0.1s ease;
+  transition: background 0.1s ease, color 0.1s ease, transform 0.2s var(--press-ease);
 }
 
 .workspace-row:hover {
@@ -932,6 +940,9 @@ body {
 
 .workspace-row:active {
   background: var(--bg-sidebar-active);
+  /* Issue 162: list-like rows compress too — the instant highlight STAYS, the
+     squeeze is added on top (the merged press contract). */
+  transform: scale(var(--press-scale));
 }
 
 .workspace-row.is-active {
@@ -1316,7 +1327,7 @@ body.is-dragging * {
      off here instead of painting over the neighbouring tab or pushing the
      close button out of the box. */
   overflow: hidden;
-  transition: background 0.1s ease, color 0.1s ease;
+  transition: background 0.1s ease, color 0.1s ease, transform 0.2s var(--press-ease);
 }
 
 .tab:hover {
@@ -1326,6 +1337,8 @@ body.is-dragging * {
 
 .tab:active {
   background: var(--bg-sidebar-active);
+  /* Issue 162: compression added on top of the instant highlight. */
+  transform: scale(var(--press-scale));
 }
 
 .tab.is-active {
@@ -1407,6 +1420,9 @@ body.is-dragging * {
   color: var(--text-faint);
   cursor: pointer;
   flex-shrink: 0;
+  /* Issue 162: compression on :active; only the press transform animates — the
+     hover wash stays instant, as before. */
+  transition: transform 0.2s var(--press-ease);
 }
 
 .tab-close:hover {
@@ -1416,6 +1432,8 @@ body.is-dragging * {
 
 .tab-close:active {
   background: rgba(0, 0, 0, 0.65);
+  /* Issue 162: compression added on top of the instant highlight. */
+  transform: scale(var(--press-scale));
 }
 
 .tab-close:disabled {
@@ -1644,7 +1662,7 @@ body.is-dragging * {
   color: var(--text-faint);
   cursor: pointer;
   z-index: 2;
-  transition: transform 0.1s ease-out;
+  transition: transform 0.2s var(--press-ease);
 }
 
 .panel-close:active {
@@ -1728,6 +1746,8 @@ body.is-dragging * {
   cursor: pointer;
   font-family: var(--font-ui);
   font-size: var(--text-sm);
+  /* Issue 162: menu items compress on :active like every other control. */
+  transition: transform 0.2s var(--press-ease);
 }
 
 .menu-item:hover {
@@ -1736,6 +1756,7 @@ body.is-dragging * {
 
 .menu-item:active {
   background: var(--bg-sidebar-active);
+  transform: scale(var(--press-scale));
 }
 
 .menu-item:disabled {
@@ -1797,7 +1818,7 @@ body.is-dragging * {
   color: var(--text-dim);
   cursor: pointer;
   border-radius: var(--radius-sm);
-  transition: transform 0.1s ease-out;
+  transition: transform 0.2s var(--press-ease);
 }
 .fallback-dismiss:active {
   transform: scale(var(--press-scale));
@@ -2053,7 +2074,7 @@ body.is-dragging * {
   -webkit-appearance: none;
   appearance: none;
   outline: none;
-  transition: transform 0.1s ease-out;
+  transition: transform 0.2s var(--press-ease);
 }
 
 .settings-nav-entry:active {
@@ -2144,7 +2165,7 @@ body.is-dragging * {
   background: var(--bg-input);
   cursor: pointer;
   transition: background 120ms ease, border-color 120ms ease,
-    transform 0.1s ease-out;
+    transform 0.2s var(--press-ease);
 }
 
 /* Press feedback (issue 101, spring rule): switches compress like every
@@ -2449,7 +2470,7 @@ button.settings-footnote__path:hover {
   color: var(--text);
   font-size: var(--text-sm);
   cursor: pointer;
-  transition: background 0.12s ease, transform 0.1s ease-out;
+  transition: background 0.12s ease, transform 0.2s var(--press-ease);
 }
 
 .btn-secondary:active {
@@ -2470,7 +2491,7 @@ button.settings-footnote__path:hover {
   font-weight: 600;
   font-size: var(--text-sm);
   cursor: pointer;
-  transition: filter 0.12s ease, transform 0.1s ease-out;
+  transition: filter 0.12s ease, transform 0.2s var(--press-ease);
 }
 
 .btn-danger:active {
@@ -2509,7 +2530,7 @@ button.settings-footnote__path:hover {
   font: inherit;
   color: inherit;
   cursor: pointer;
-  transition: filter 0.12s ease, transform 0.1s ease-out;
+  transition: filter 0.12s ease, transform 0.2s var(--press-ease);
 }
 
 .tab-ports-tip-port:hover {
