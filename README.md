@@ -417,6 +417,8 @@ umux export --desk                  # …or print the document to stdout
 
 umux import cmux                    # import from the cmux app's saved files
 umux import cmux --dry-run          #   …preview the plan, write nothing
+umux import herdr                   # import from the herdr app's saved session
+umux import herdr --dry-run         #   …preview the plan, write nothing
 umux import umux backup.json --desk # restore an export (REPLACES the store)
 
 umux notify "build finished"        # desktop notification, no app needed
@@ -449,6 +451,12 @@ umux notify "build finished"        # desktop notification, no app needed
 `umux import umux <file> [--desk|--term]` **replaces** the chosen store with the document's state — export → import into a fresh store reproduces the original state exactly (id for id). Use `--dry-run` to preview. Malformed documents and unknown versions are refused with a clear error and the store is left untouched.
 
 `umux import cmux` reads the cmux app's saved files (its `cmux.json` config and live session store) and imports them into the chosen store: workspaces, sidebar order, groups with membership, working directories, and one named tab per cmux surface. Nothing is ever overwritten — a name that already exists gets a ` from cmux` suffix (numbered further when taken: `X from cmux`, `X from cmux 2`, …). The cmux files are read strictly read-only. `--dry-run` prints the plan (the collision-resolved tree) and writes nothing. Not available on Windows. The same import powers the in-app wizard (Settings → Import from cmux); a shared-fixture test suite keeps the two implementations at parity.
+
+`umux import herdr` (v2.1.0) imports the herdr app's saved session state into the chosen store: one umux workspace per herdr workspace, in source order, **one named tab per herdr pane**, with each pane's working directory carried onto its panel. Nothing is ever overwritten — a name that already exists gets a ` from herdr` suffix (numbered further when taken: `X from herdr`, `X from herdr 2`, …). Two extras are **opt-in, both off by default** — `--worktrees` (worktree checkouts) and `--agent-sessions` (agent sessions): each matching entry adds one more named **tab** whose recorded path becomes its working directory, imported as layout only — nothing is spawned and no agent session is created. `--dry-run` prints the plan (the collision-resolved tree) and writes nothing; `--session FILE` reads that file instead of the standard store, and `--json` prints the machine-readable result.
+
+The same import powers the in-app wizard — **Settings → Import → from herdr** — where the two extras appear as checkboxes beside the scope picker, both off by default; what you preview is what Apply lands. herdr's live `session.json` store (backups like `session-previous.json` are skipped) is read **strictly read-only** from herdr's data directory (`~/.config/herdr/` on Linux, `~/Library/Application Support/herdr/` on macOS): nothing there is ever written, renamed, or deleted — checksum-tested before and after an import in the test suite — and a missing or unreadable store simply imports nothing. Like the cmux import, herdr import is **not available on Windows** (herdr's file layout has not been observed there); run it on macOS or Linux, or move your workspaces with `umux workspaces import umux <file>`.
+
+> herdr's session format is **unofficial** — it can change without notice. The importer is best-effort, and a fix for a changed format lands after the fact, in a later release.
 
 ---
 
