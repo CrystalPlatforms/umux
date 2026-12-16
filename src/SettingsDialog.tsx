@@ -34,6 +34,9 @@
 // the toggle error render in the view — nothing is ever silent.
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+// #100: Tabler icons replace the hand-rolled inline SVGs (named imports,
+// tree-shaken; sizes stay with the per-context CSS rules).
+import { IconX } from '@tabler/icons-react'
 import { defaultSettings, LIVEBAR_SEGMENTS, type Settings } from './settings'
 import { isMacosPlatform, isWindowsPlatform } from './importWizard'
 import { downloadProgressText, type UpdateState } from './updater'
@@ -764,17 +767,7 @@ export function SettingsDialog({
             title="Close settings"
             onClick={onClose}
           >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
+            <IconX />
           </button>
         </div>
 
@@ -1605,16 +1598,7 @@ export function SettingsDialog({
                             applyLivebarSegments(removeLivebarSegment(settings.livebar.segments, seg))
                           }}
                         >
-                          <svg
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            aria-hidden="true"
-                          >
-                            <path d="M6 6l12 12M18 6L6 18" />
-                          </svg>
+                          <IconX />
                         </button>
                       </li>
                     ))}

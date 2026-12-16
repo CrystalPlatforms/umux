@@ -25,6 +25,8 @@
 // component only wires UI to whichever descriptor the shell hands it.
 
 import { useEffect, useRef, useState } from 'react'
+// #100: Tabler icons replace the hand-rolled inline SVGs.
+import { IconX } from '@tabler/icons-react'
 import { parseCmuxSources, type CmuxImportPlan } from './cmuxImport'
 import {
   buildImportPreview,
@@ -187,17 +189,7 @@ export function ImportWizard<S>({ source }: { source: ImportWizardSource<S> }) {
             data-testid="wizard-close"
             onClick={source.onClose}
           >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
+            <IconX />
           </button>
         </div>
 

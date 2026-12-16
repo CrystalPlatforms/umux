@@ -165,215 +165,33 @@ import {
   type UpdateState,
   type UpdateResource,
 } from './updater'
-
-// --- Icons (inline SVG, no extra dependency) ---------------------------------
-
-// Icons accept an inline `style` so color markers (#69/#70 HITL round) can
-// tint the pin/folder glyphs directly — the icon BECOMES the color marker.
-type IconProps = { className?: string; style?: CSSProperties }
-
-function PlusIcon({ className }: IconProps) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M12 5v14M5 12h14" />
-    </svg>
-  )
-}
-
-// The per-tab shell arrow (#78): the chevron that unfolds the shell dropdown
-// beside "+ New tab".
-function ChevronDownIcon({ className }: IconProps) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M6 9l6 6 6-6" />
-    </svg>
-  )
-}
-
-function PencilIcon({ className }: IconProps) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M12 20h9" />
-      <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
-    </svg>
-  )
-}
-
-// Color swatch entry (#69): a half-filled dot — the palette picker's glyph.
-function ColorIcon({ className }: IconProps) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="12" cy="12" r="9" />
-      <path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor" stroke="none" />
-    </svg>
-  )
-}
-
-function MinimizeIcon({ className }: IconProps) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-      <path d="M5 12h14" />
-    </svg>
-  )
-}
-
-function MaximizeIcon({ className }: IconProps) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="5" y="5" width="14" height="14" rx="2" />
-    </svg>
-  )
-}
-
-function CloseIcon({ className }: IconProps) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-      <path d="M6 6l12 12M18 6L6 18" />
-    </svg>
-  )
-}
-
-function SidebarCollapseIcon({ className }: IconProps) {
-  // Panel with a left rail + a left-pointing chevron (collapse to the left).
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3" y="3" width="18" height="18" rx="2" />
-      <path d="M9 3v18" />
-      <path d="m15 9-3 3 3 3" />
-    </svg>
-  )
-}
-
-function SidebarExpandIcon({ className }: IconProps) {
-  // Panel with a left rail + a right-pointing chevron (expand from the left).
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3" y="3" width="18" height="18" rx="2" />
-      <path d="M9 3v18" />
-      <path d="m13 9 3 3-3 3" />
-    </svg>
-  )
-}
-
-
-function PinIcon({ className, style }: IconProps) {
-  // Pushpin — marks a pinned workspace (#37); tints with the node's color
-  // when it is set (#69/#70 HITL round: the pin IS the color marker then).
-  return (
-    <svg className={className} style={style} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M12 17v5" />
-      <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z" />
-    </svg>
-  )
-}
-
-function FolderIcon({ className, style }: IconProps) {
-  // Folder — marks a group row (#48) and the "Move to group…" actions (#49);
-  // on a colored group (#70 HITL round) it tints with the chosen color.
-  return (
-    <svg className={className} style={style} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
-    </svg>
-  )
-}
-
-function FolderFilledIcon({ className, style }: IconProps) {
-  // Filled folder — the COLLAPSED group's glyph (#50, Adam's fix): the same
-  // folder shape, filled, so a collapsed group reads at a glance even before
-  // the `● N` badge (or the hidden children) says so. Tints like the outline
-  // folder on a colored group (#70).
-  return (
-    <svg className={className} style={style} viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
-    </svg>
-  )
-}
-
-function FolderPlusIcon({ className }: IconProps) {
-  // Folder with a plus — the "New group" action (#48).
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
-      <path d="M12 10v6M9 13h6" />
-    </svg>
-  )
-}
-
-function SplitHorizontalIcon({ className }: IconProps) {
-  // A panel split into left | right by a vertical divider.
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3" y="3" width="18" height="18" rx="2" />
-      <path d="M12 3v18" />
-    </svg>
-  )
-}
-
-function SplitVerticalIcon({ className }: IconProps) {
-  // A panel split into top / bottom by a horizontal divider.
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3" y="3" width="18" height="18" rx="2" />
-      <path d="M3 12h18" />
-    </svg>
-  )
-}
-
-function SeparateIcon({ className }: IconProps) {
-  // A split pulling apart — each terminal becomes its own tab (#121).
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="2.5" y="4" width="7" height="16" rx="1.5" />
-      <rect x="14.5" y="4" width="7" height="16" rx="1.5" />
-    </svg>
-  )
-}
-
-function RefreshIcon({ className }: IconProps) {
-  // Circular arrow — start every pane of the tab fresh (#144).
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M21 4v6h-6" />
-      <path d="M3 12a9 9 0 0 1 15.5-6.2L21 8" />
-      <path d="M3 20v-6h6" />
-      <path d="M21 12a9 9 0 0 1-15.5 6.2L3 16" />
-    </svg>
-  )
-}
-
-function ZoomIcon({ className }: IconProps) {
-  // Corners pulling apart — expand the pane to fill the tab (#40).
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M15 3h6v6" />
-      <path d="M9 21H3v-6" />
-      <path d="M21 3l-7 7" />
-      <path d="M3 21l7-7" />
-    </svg>
-  )
-}
-
-function UnzoomIcon({ className }: IconProps) {
-  // Corners folding back in — restore the previous layout (#40).
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M4 14h6v6" />
-      <path d="M20 10h-6V4" />
-      <path d="M14 10l7-7" />
-      <path d="M3 21l7-7" />
-    </svg>
-  )
-}
-
-function SettingsIcon({ className }: IconProps) {
-  // Gear — opens the Settings screen (v0.2 Phase 3 / #27).
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="12" cy="12" r="3" />
-      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
-    </svg>
-  )
-}
+// Issue #100: every UI icon is a Tabler icon now (named imports only —
+// tree-shaking; the mapping table lives at plans/umux-v2.1.0-icon-mapping.md).
+// Sizes stay owned by the per-context CSS rules (`.icon-btn svg`, `.menu-item
+// svg`, …), which override the icons' width/height attributes; the stroke is
+// Tabler's default 2 — the same weight the hand-rolled set used.
+import {
+  IconPlus,
+  IconChevronDown,
+  IconPencil,
+  IconContrast,
+  IconMinus,
+  IconSquare,
+  IconX,
+  IconLayoutSidebarLeftCollapse,
+  IconLayoutSidebarLeftExpand,
+  IconPinned,
+  IconFolder,
+  IconFolderFilled,
+  IconFolderPlus,
+  IconLayoutColumns,
+  IconLayoutRows,
+  IconArrowsSplit2,
+  IconRefresh,
+  IconArrowsDiagonal,
+  IconArrowsDiagonalMinimize,
+  IconSettings,
+} from '@tabler/icons-react'
 
 // --- Context menu state ------------------------------------------------------
 
@@ -685,7 +503,7 @@ function PanelCloseButton({ onClose, short }: PanelCloseButtonProps) {
         onClose()
       }}
     >
-      <CloseIcon />
+      <IconX />
     </button>
   )
 }
@@ -758,7 +576,7 @@ function PanelZoomButton({ zoomed, short, onToggle }: PanelZoomButtonProps) {
         onToggle()
       }}
     >
-      {zoomed ? <UnzoomIcon /> : <ZoomIcon />}
+      {zoomed ? <IconArrowsDiagonalMinimize /> : <IconArrowsDiagonal />}
     </button>
   )
 }
@@ -4129,7 +3947,7 @@ export function WorkspaceShell() {
           title="Expand sidebar"
           onClick={() => setCollapsed(false)}
         >
-          <SidebarExpandIcon />
+          <IconLayoutSidebarLeftExpand />
         </button>
       )}
       {/* #39: the sidebar is ALWAYS mounted — collapsing animates its width to
@@ -4198,7 +4016,7 @@ export function WorkspaceShell() {
                 title="Settings"
                 onClick={() => setSettingsOpen(true)}
               >
-                <SettingsIcon />
+                <IconSettings />
               </button>
               {/* ONE create button (round 2, Adam): the "+" unfolds a small
                   dropdown offering workspace or group — same inline-field
@@ -4210,7 +4028,7 @@ export function WorkspaceShell() {
                   title="Add workspace or group"
                   onClick={() => setCreateMenuOpen((o) => !o)}
                 >
-                  <PlusIcon />
+                  <IconPlus />
                 </button>
                 {createMenuOpen && (
                   <div className="create-dropdown" role="menu">
@@ -4222,7 +4040,7 @@ export function WorkspaceShell() {
                         startCreate()
                       }}
                     >
-                      <PlusIcon />
+                      <IconPlus />
                       New workspace
                     </button>
                     <button
@@ -4233,7 +4051,7 @@ export function WorkspaceShell() {
                         startCreateGroup()
                       }}
                     >
-                      <FolderPlusIcon />
+                      <IconFolderPlus />
                       New group
                     </button>
                   </div>
@@ -4245,7 +4063,7 @@ export function WorkspaceShell() {
                 title="Collapse sidebar"
                 onClick={() => setCollapsed(true)}
               >
-                <SidebarCollapseIcon />
+                <IconLayoutSidebarLeftCollapse />
               </button>
             </div>
           </div>
@@ -4347,7 +4165,7 @@ export function WorkspaceShell() {
               title="Cancel"
               onClick={cancelCreate}
             >
-              <CloseIcon />
+              <IconX />
             </button>
           </div>
         )}
@@ -4461,7 +4279,7 @@ export function WorkspaceShell() {
                     {/* #52 (Adam's fix): the pin glyph comes BEFORE the
                         folder — a pinned group reads as "pinned, then what
                         kind of node" left to right. */}
-                    {entry.group.pinned === true && <PinIcon className="row-pin" />}
+                    {entry.group.pinned === true && <IconPinned className="row-pin" />}
                     {/* The folder state doubles as the collapse indicator
                         (#50, Adam's fix): FILLED when the group is collapsed,
                         outline when expanded — same shape, one glance. */}
@@ -4469,7 +4287,7 @@ export function WorkspaceShell() {
                         whole color marker — tinted with the chosen color,
                         no square, no edge. */}
                     {entry.group.collapsed === true ? (
-                      <FolderFilledIcon
+                      <IconFolderFilled
                         className="row-folder"
                         style={
                           entry.group.color != null
@@ -4478,7 +4296,7 @@ export function WorkspaceShell() {
                         }
                       />
                     ) : (
-                      <FolderIcon
+                      <IconFolder
                         className="row-folder"
                         style={
                           entry.group.color != null
@@ -4523,7 +4341,7 @@ export function WorkspaceShell() {
                           requestDeleteGroup(entry.group.id)
                         }}
                       >
-                        <CloseIcon />
+                        <IconX />
                       </button>
                     </div>
                   </>
@@ -4649,7 +4467,7 @@ export function WorkspaceShell() {
                             marker — tinted, NO square; the square only shows
                             on an UNPINNED colored workspace. */}
                         {entry.workspace.pinned === true && (
-                          <PinIcon
+                          <IconPinned
                             className="row-pin"
                             style={
                               entry.workspace.color != null
@@ -4837,7 +4655,7 @@ export function WorkspaceShell() {
                           })
                         }}
                       >
-                        <CloseIcon />
+                        <IconX />
                       </button>
                     </div>
                   </>
@@ -4898,7 +4716,7 @@ export function WorkspaceShell() {
               {agentsView.rows.length > 0 && (
                 <>
                   <span className="agents-header__count">{agentsView.rows.length}</span>
-                  <ChevronDownIcon
+                  <IconChevronDown
                     className={`agents-header__chevron${agentsExpanded ? ' is-open' : ''}`}
                   />
                 </>
@@ -4957,7 +4775,7 @@ export function WorkspaceShell() {
               title="Dismiss"
               onClick={() => setFallbackMessage(null)}
             >
-              <CloseIcon />
+              <IconX />
             </button>
           </div>
         )}
@@ -5139,7 +4957,7 @@ export function WorkspaceShell() {
                             NO square beside it. The square only shows on an
                             UNPINNED colored tab. */}
                         {tab.pinned === true && (
-                          <PinIcon
+                          <IconPinned
                             className="tab-pin"
                             style={
                               tab.color != null ? { color: tab.color } : undefined
@@ -5227,7 +5045,7 @@ export function WorkspaceShell() {
                             requestCloseTab(ws.id, tab.id, tabMenuLabel(ws, tab.id, i))
                           }}
                         >
-                          <CloseIcon />
+                          <IconX />
                         </button>
                       </div>
                     )
@@ -5246,7 +5064,7 @@ export function WorkspaceShell() {
                       )
                     }
                   >
-                    <PlusIcon />
+                    <IconPlus />
                   </button>
                   {/* #78 (v1.6.0): the per-tab shell arrow — rendered ONLY
                       when the detector finds more than one shell (pure rule:
@@ -5276,7 +5094,7 @@ export function WorkspaceShell() {
                           setShellMenuWsId((cur) => (cur === ws.id ? null : ws.id))
                         }}
                       >
-                        <ChevronDownIcon />
+                        <IconChevronDown />
                       </button>
                       {shellMenuWsId === ws.id && (
                         <div
@@ -5523,17 +5341,7 @@ export function WorkspaceShell() {
             title="Dismiss"
             onClick={() => setUpdateBannerDismissed(true)}
           >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
+            <IconX />
           </button>
         </div>
       )}
@@ -5672,7 +5480,7 @@ export function WorkspaceShell() {
                 startSwitcherRename(view)
               }}
             >
-              <PencilIcon />
+              <IconPencil />
               Rename
             </button>
           ) : menu.wsPickerFor != null ? (
@@ -5722,7 +5530,7 @@ export function WorkspaceShell() {
                     role="menuitem"
                     onClick={() => pickExistingGroup(g.id)}
                   >
-                    <FolderIcon />
+                    <IconFolder />
                     {g.name}
                   </button>
                 ))}
@@ -5743,7 +5551,7 @@ export function WorkspaceShell() {
                 }}
               />
               <button className="menu-item" role="menuitem" onClick={pickNewGroup}>
-                <FolderPlusIcon />
+                <IconFolderPlus />
                 Create group and move
               </button>
             </div>
@@ -5811,7 +5619,7 @@ export function WorkspaceShell() {
           {menu.tabId == null && (
             <>
               <button className="menu-item" role="menuitem" onClick={startCreate}>
-                <PlusIcon />
+                <IconPlus />
                 New workspace
               </button>
               {/* New group (#48): the sidebar's group action, reachable from
@@ -5820,7 +5628,7 @@ export function WorkspaceShell() {
                 setMenu(null)
                 startCreateGroup()
               }}>
-                <FolderPlusIcon />
+                <IconFolderPlus />
                 New group
               </button>
             </>
@@ -5847,7 +5655,7 @@ export function WorkspaceShell() {
                     role="menuitem"
                     onClick={renameTabFromMenu}
                   >
-                    <PencilIcon />
+                    <IconPencil />
                     Rename tab
                   </button>
                   <button
@@ -5855,7 +5663,7 @@ export function WorkspaceShell() {
                     role="menuitem"
                     onClick={togglePinTabFromMenu}
                   >
-                    <PinIcon />
+                    <IconPinned />
                     {pinned ? 'Unpin tab' : 'Pin tab'}
                   </button>
                   <button
@@ -5868,7 +5676,7 @@ export function WorkspaceShell() {
                       openColorPicker()
                     }}
                   >
-                    <ColorIcon />
+                    <IconContrast />
                     Color
                   </button>
                   <div className="menu-separator" />
@@ -5877,7 +5685,7 @@ export function WorkspaceShell() {
                     role="menuitem"
                     onClick={() => splitFromMenu('horizontal')}
                   >
-                    <SplitHorizontalIcon />
+                    <IconLayoutColumns />
                     Split horizontal
                   </button>
                   <button
@@ -5885,7 +5693,7 @@ export function WorkspaceShell() {
                     role="menuitem"
                     onClick={() => splitFromMenu('vertical')}
                   >
-                    <SplitVerticalIcon />
+                    <IconLayoutRows />
                     Split vertical
                   </button>
                   <button
@@ -5901,7 +5709,7 @@ export function WorkspaceShell() {
                     }
                     onClick={separateFromMenu}
                   >
-                    <SeparateIcon />
+                    <IconArrowsSplit2 />
                     Separate
                   </button>
                   <button
@@ -5912,7 +5720,7 @@ export function WorkspaceShell() {
                     // chrome back.
                     onClick={enterTabFullscreen}
                   >
-                    <ZoomIcon />
+                    <IconArrowsDiagonal />
                     Full screen
                   </button>
                   <button
@@ -5925,7 +5733,7 @@ export function WorkspaceShell() {
                     title="Closes and starts every terminal in this tab fresh"
                     onClick={restartTabFromMenu}
                   >
-                    <RefreshIcon />
+                    <IconRefresh />
                     Restart terminal
                   </button>
                   <div className="menu-separator" />
@@ -5936,7 +5744,7 @@ export function WorkspaceShell() {
                     title={only ? 'A workspace keeps at least one terminal' : undefined}
                     onClick={closeTabFromMenu}
                   >
-                    <CloseIcon />
+                    <IconX />
                     Close tab
                   </button>
                 </>
@@ -5955,7 +5763,7 @@ export function WorkspaceShell() {
                 role="menuitem"
                 onClick={closeSelectedTabsFromMenu}
               >
-                <CloseIcon />
+                <IconX />
                 Close selected
               </button>
               <button
@@ -5966,7 +5774,7 @@ export function WorkspaceShell() {
                   openWorkspacePickerFromMenu()
                 }}
               >
-                <FolderIcon />
+                <IconFolder />
                 Move to workspace
               </button>
             </>
@@ -5995,7 +5803,7 @@ export function WorkspaceShell() {
                       openGroupPicker()
                     }}
                   >
-                    <FolderIcon />
+                    <IconFolder />
                     Move to group…
                   </button>
                   <button
@@ -6003,7 +5811,7 @@ export function WorkspaceShell() {
                     role="menuitem"
                     onClick={() => batchPinFromMenu(anyUnpinned)}
                   >
-                    <PinIcon />
+                    <IconPinned />
                     {anyUnpinned ? 'Pin all' : 'Unpin all'}
                   </button>
                   <div className="menu-separator" />
@@ -6012,7 +5820,7 @@ export function WorkspaceShell() {
                     role="menuitem"
                     onClick={batchCloseFromMenu}
                   >
-                    <CloseIcon />
+                    <IconX />
                     Close all
                   </button>
                   <button
@@ -6020,7 +5828,7 @@ export function WorkspaceShell() {
                     role="menuitem"
                     onClick={batchDeleteFromMenu}
                   >
-                    <CloseIcon />
+                    <IconX />
                     Delete all
                   </button>
                 </>
@@ -6044,7 +5852,7 @@ export function WorkspaceShell() {
                   role="menuitem"
                   onClick={togglePinFromMenu}
                 >
-                  <PinIcon />
+                  <IconPinned />
                   {pinned ? 'Unpin workspace' : 'Pin workspace'}
                 </button>
                 <button
@@ -6052,7 +5860,7 @@ export function WorkspaceShell() {
                   role="menuitem"
                   onClick={renameFromMenu}
                 >
-                  <PencilIcon />
+                  <IconPencil />
                   Rename workspace
                 </button>
                 <button
@@ -6066,7 +5874,7 @@ export function WorkspaceShell() {
                     openColorPicker()
                   }}
                 >
-                  <ColorIcon />
+                  <IconContrast />
                   Color
                 </button>
                 <button
@@ -6080,7 +5888,7 @@ export function WorkspaceShell() {
                     openGroupPicker()
                   }}
                 >
-                  <FolderIcon />
+                  <IconFolder />
                   Move to group…
                 </button>
                 <div className="menu-separator" />
@@ -6089,7 +5897,7 @@ export function WorkspaceShell() {
                   role="menuitem"
                   onClick={deleteFromMenu}
                 >
-                  <CloseIcon />
+                  <IconX />
                   Delete workspace
                 </button>
               </>
@@ -6111,7 +5919,7 @@ export function WorkspaceShell() {
                   role="menuitem"
                   onClick={togglePinGroupFromMenu}
                 >
-                  <PinIcon />
+                  <IconPinned />
                   {pinned ? 'Unpin group' : 'Pin group'}
                 </button>
                 <button
@@ -6119,7 +5927,7 @@ export function WorkspaceShell() {
                   role="menuitem"
                   onClick={renameGroupFromMenu}
                 >
-                  <PencilIcon />
+                  <IconPencil />
                   Rename group
                 </button>
                 <button
@@ -6132,7 +5940,7 @@ export function WorkspaceShell() {
                     openColorPicker()
                   }}
                 >
-                  <ColorIcon />
+                  <IconContrast />
                   Color
                 </button>
                 <button
@@ -6140,7 +5948,7 @@ export function WorkspaceShell() {
                   role="menuitem"
                   onClick={unpackGroupFromMenu}
                 >
-                  <FolderIcon />
+                  <IconFolder />
                   Unpack group
                 </button>
                 <div className="menu-separator" />
@@ -6149,7 +5957,7 @@ export function WorkspaceShell() {
                   role="menuitem"
                   onClick={deleteGroupFromMenu}
                 >
-                  <CloseIcon />
+                  <IconX />
                   Delete group
                 </button>
               </>
@@ -6159,15 +5967,15 @@ export function WorkspaceShell() {
             <>
               <div className="menu-separator" />
               <button className="menu-item" role="menuitem" onClick={minimize}>
-                <MinimizeIcon />
+                <IconMinus />
                 Minimize
               </button>
               <button className="menu-item" role="menuitem" onClick={toggleMaximize}>
-                <MaximizeIcon />
+                <IconSquare />
                 Maximize
               </button>
               <button className="menu-item danger" role="menuitem" onClick={close}>
-                <CloseIcon />
+                <IconX />
                 Close
               </button>
             </>
@@ -6218,7 +6026,7 @@ export function WorkspaceShell() {
           style={{ transform: `translate(${drag.x + 12}px, ${drag.y + 10}px)` }}
         >
           {drag.kind === 'sidebar' && drag.isGroup && (
-            <FolderIcon className="drag-ghost-icon" />
+            <IconFolder className="drag-ghost-icon" />
           )}
           <span>{drag.label}</span>
         </div>
