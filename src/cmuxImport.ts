@@ -266,11 +266,18 @@ function parseJsonFile(text: string | null, label: string): unknown {
 /// A name that survives collision with EVERYTHING already in `state` plus
 /// the names this import has created so far: `X`, then `X from cmux`, then
 /// `X from cmux 2`, `X from cmux 3`, … Nothing is ever overwritten (#54).
-function uniqueName(existing: ReadonlySet<string>, base: string): string {
+/// Suffix-parameterized (v2.1.0 plan decision 2): herdr passes its own
+/// suffix through applyImportPlanWithSuffix — cmux behavior stays
+/// byte-identical through the wrapper.
+function uniqueName(
+  existing: ReadonlySet<string>,
+  base: string,
+  suffix: string,
+): string {
   if (!existing.has(base)) return base
   let n = 1
   for (;;) {
-    const candidate = n === 1 ? `${base} from cmux` : `${base} from cmux ${n}`
+    const candidate = n === 1 ? `${base} ${suffix}` : `${base} ${suffix} ${n}`
     if (!existing.has(candidate)) return candidate
     n += 1
   }
@@ -292,6 +299,19 @@ export function applyImportPlan(
   plan: CmuxImportPlan,
   genId: () => string = defaultGenId,
 ): WorkspaceState {
+  return applyImportPlanWithSuffix(state, plan, 'from cmux', genId)
+}
+
+/// The shared apply machinery, suffix-parameterized (v2.1.0 plan decision
+/// 2): cmux keeps `from cmux` through the wrapper above; herdr passes
+/// `from herdr`. Same contract otherwise — one computation, runtime-only
+/// records restored, nothing overwritten.
+export function applyImportPlanWithSuffix(
+  state: WorkspaceState,
+  plan: CmuxImportPlan,
+  suffix: string,
+  genId: () => string = defaultGenId,
+): WorkspaceState {
   if (plan.workspaces.length === 0 && plan.groups.length === 0) return state
 
   let next = state
@@ -301,7 +321,7 @@ export function applyImportPlan(
   const groupIdMap = new Map<string, string>()
   for (const g of plan.groups) {
     const taken = new Set(next.groups.map((x) => x.name))
-    const created = createGroup(next, uniqueName(taken, g.name), genId)
+    const created = createGroup(next, uniqueName(taken, g.name, suffix), genId)
     const gid = created.groups[created.groups.length - 1].id
     groupIdMap.set(g.id, gid)
     next = {
@@ -330,7 +350,7 @@ export function applyImportPlan(
 
   for (const w of plan.workspaces) {
     const taken = new Set(next.workspaces.map((x) => x.name))
-    const created = createWorkspace(next, uniqueName(taken, w.title), genId)
+    const created = createWorkspace(next, uniqueName(taken, w.title, suffix), genId)
     const wsId = created.workspaces[created.workspaces.length - 1].id
     next = created
     // #73: the imported workspace's palette color — a definition field, set
