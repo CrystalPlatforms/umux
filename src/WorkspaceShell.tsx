@@ -785,6 +785,13 @@ export function WorkspaceShell() {
   const [agentsExpanded, setAgentsExpanded] = useState(false)
   const [agentsSplitHeight, setAgentsSplitHeight] = useState<number | null>(null)
   const [resizingAgentsDock, setResizingAgentsDock] = useState(false)
+  // The Local section's minimize (#152 PO round 2, v2.1.0): with the docked
+  // split the Local header collapses the workspace list, and the Agents dock
+  // takes the freed height. RUNTIME state per the PO's "stan per sesja" —
+  // never persisted; every launch opens expanded. Gated on the placement at
+  // use (below, after the settings declaration): off/separate never collapse
+  // the list, whatever this flag says.
+  const [localCollapsed, setLocalCollapsed] = useState(false)
   const agentsDockDragRef = useRef<{ startY: number; startHeight: number } | null>(null)
   // The drag's LIVE height, read on release (same discipline as
   // sidebarLiveWidthRef — React batching must not lose the last move).
@@ -1365,6 +1372,10 @@ export function WorkspaceShell() {
   // the Settings switch are one source of truth (supersedes v0.1's
   // session-only mute).
   const [settings, setSettings] = useState<Settings>(defaultSettings)
+  // The docked-collapse gate (state declared with the docked split above):
+  // only the docked placement ever folds the Local list away.
+  const dockedLocalCollapsed =
+    settings.agentsViewPlacement === 'docked' && localCollapsed
   // #152 (PO round 4): the switcher is a "docked"/"separate"-only affordance —
   // placement "off" hides the whole nav. A placement flip can strand
   // sidebarView on 'agents' (tab clicked while "separate", then the setting
@@ -4145,13 +4156,15 @@ export function WorkspaceShell() {
             list, below the app chrome. #152 (PO round 4): the switcher is an
             OPT-IN affordance — placement "off" (the default) renders NOTHING
             here, not even the [Local] tab: the sidebar is byte-identical to
-            the pre-v2.0.0 app. "docked" shows [Local] alone (the agents view
-            lives below the list), "separate" adds the [Agents] tab (#135).
-            No SSH tab: the PO removed the coming-soon placeholder
-            (2026-12-14) — v2.5.0 slots its tab in without touching the
-            switcher again. Every label renames in place (double-click /
-            context menu) and persists through B1's switcherLabels. */}
-        {settings.agentsViewPlacement !== 'off' && (
+            the pre-v2.0.0 app. #152 (PO round 2, v2.1.0): "docked" renders
+            NOTHING here either — the split's top tab is gone, the Local
+            section speaks through its own header below (collapse + rename),
+            so only "separate" mounts the nav, with both tabs. No SSH tab:
+            the PO removed the coming-soon placeholder (2026-12-14) — v2.5.0
+            slots its tab in without touching the switcher again. Every label
+            renames in place (double-click / context menu) and persists
+            through B1's switcherLabels. */}
+        {settings.agentsViewPlacement === 'separate' && (
           <nav
             className="view-switcher"
             aria-label="Sidebar views"
@@ -4213,7 +4226,10 @@ export function WorkspaceShell() {
 
         {sidebarView === 'local' && (
           <>
-        {creatingKind != null && (
+        {/* The creation form is the Local section's content too — a minimized
+            section keeps it folded (the draft survives; expanding returns
+            it). #152 PO round 2, v2.1.0. */}
+        {creatingKind != null && !dockedLocalCollapsed && (
           <div className="create-form">
             <input
               className="text-input"
@@ -4245,21 +4261,68 @@ export function WorkspaceShell() {
 
         {/* #152 (PO HITL fix): with the docked split, the Local section wears
             the Agents section's design — the same dark header bar opens it.
-            Reusing the .agents-header classes keeps the two headers 1:1 by
-            construction; the is-static modifier drops the pointer
-            affordances (Local's list never collapses, so no chevron and no
-            press). Title only — the count/chevron pair reads "running
-            agents" and stays Agents-only. Placement off/separate never
-            mounts this, keeping their sidebar byte-identical. */}
-        {settings.agentsViewPlacement === 'docked' && (
-          <div className="agents-header is-static" data-testid="local-header">
-            <span className="agents-header__title">LOCAL</span>
-          </div>
-        )}
+            #152 (PO round 2, v2.1.0): the header is now the section's LIVE
+            affordance — a click MINIMIZES the workspace list (per-session
+            state, the dock takes the freed height) and the context menu
+            (right-click / Ctrl+click) or a double-click renames the section
+            through the SAME switcherLabels.local the switcher tabs rename
+            (the docked placement has no top tab anymore, so this header IS
+            the label's entry point). The chevron mirrors the Agents
+            header's language (is-open = expanded). Placement off/separate
+            never mounts this, keeping their sidebar byte-identical. */}
+        {settings.agentsViewPlacement === 'docked' &&
+          (editingSwitcher === 'local' ? (
+            <div className="agents-header" data-testid="local-header">
+              <input
+                className="text-input switcher-rename"
+                aria-label={`Rename ${settings.switcherLabels.local} section`}
+                autoFocus
+                value={editSwitcherLabel}
+                onChange={(e) => setEditSwitcherLabel(e.target.value)}
+                onClick={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') commitSwitcherRename('local')
+                  if (e.key === 'Escape') {
+                    setEditingSwitcher(null)
+                    setEditSwitcherLabel('')
+                  }
+                }}
+                onBlur={() => commitSwitcherRename('local')}
+              />
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="agents-header"
+              data-testid="local-header"
+              aria-expanded={!dockedLocalCollapsed}
+              onClick={() => setLocalCollapsed((v) => !v)}
+              onDoubleClick={(e) => {
+                e.stopPropagation()
+                startSwitcherRename('local')
+              }}
+              onContextMenu={(e) => openSwitcherMenu(e, 'local')}
+              onMouseDown={(e) => {
+                if (isMenuPress(e)) openSwitcherMenu(e, 'local')
+              }}
+            >
+              <span className="agents-header__title">
+                {settings.switcherLabels.local}
+              </span>
+              <IconChevronDown
+                className={`agents-header__chevron${dockedLocalCollapsed ? '' : ' is-open'}`}
+              />
+            </button>
+          ))}
         {/* position: relative (CSS) — the live drag line anchors here. */}
         {/* #152: under the docked split the list itself picks up the
             is-agents-styled field — the Agents rows' spacing and type ramp
-            (see app.css) — while every row keeps its own structure. */}
+            (see app.css) — while every row keeps its own structure.
+            #152 (PO round 2, v2.1.0): the Local header's minimize unmounts
+            the list (the same unmounted state the separate view already
+            exercises); the dock takes the freed height below. */}
+        {!dockedLocalCollapsed && (
         <ul
           className={`workspace-list${
             settings.agentsViewPlacement === 'docked' ? ' is-agents-styled' : ''
@@ -4749,6 +4812,7 @@ export function WorkspaceShell() {
             />
           )}
         </ul>
+        )}
         {/* Docked Agents View (#128/#129/#135, v2.0.0 / plan F5): a section
             at the bottom of the Local view. NO placement off — this whole
             block only mounts when the setting says docked, so the default
@@ -4756,10 +4820,15 @@ export function WorkspaceShell() {
             by default; its chevron (+count) appears only while agents RUN,
             and an empty section is just the header line — no EmptyState
             anywhere. The top edge is the vertical drag-resizable split; its
-            height persists through agentsViewSplitHeight. */}
+            height persists through agentsViewSplitHeight. #152 (PO round 2,
+            v2.1.0): with the Local section minimized the dock grows to fill
+            the sidebar (is-solo) and the persisted height steps aside — the
+            body flexes to the freed space until Local expands again. */}
         {settings.agentsViewPlacement === 'docked' && (
           <div
-            className={`agents-dock${resizingAgentsDock ? ' is-resizing' : ''}`}
+            className={`agents-dock${resizingAgentsDock ? ' is-resizing' : ''}${
+              dockedLocalCollapsed ? ' is-solo' : ''
+            }`}
             data-testid="agents-dock"
           >
             <div
@@ -4798,7 +4867,9 @@ export function WorkspaceShell() {
             {agentsExpanded && agentsView.rows.length > 0 && (
               <div
                 className="agents-dock-body"
-                style={{ height: appliedAgentsDockHeight }}
+                // Solo (Local minimized): the inline height steps aside so
+                // the is-solo flex rule fills the whole dock with rows.
+                style={dockedLocalCollapsed ? undefined : { height: appliedAgentsDockHeight }}
               >
                 <AgentsRowList
                   rows={agentsView.rows}

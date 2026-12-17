@@ -559,6 +559,11 @@ body {
 
 .agents-header__title {
   flex: 0 0 auto;
+  /* The section headers speak in tracked caps (the docked pair — AGENTS and
+     the renameable Local — reads as one design; v2.1.0 PO round 2, 152):
+     the transform keeps the look while the labels turn dynamic (the Local
+     title is the renameable switcherLabels.local now). */
+  text-transform: uppercase;
 }
 
 .agents-header__count {
@@ -891,22 +896,24 @@ body {
   transform: scale(var(--press-scale));
 }
 
-/* The docked Local header: the AGENTS bar's static twin heading the
-   workspace list. The base class supplies the dark field, the tracked
-   uppercase title and the padding 1:1; these overrides only strip the
-   pointer affordances — the list never collapses, so no cursor, no hover
-   wash, no press squeeze. */
-.agents-header.is-static {
-  cursor: default;
+/* The docked Local header (152, PO round 2, v2.1.0): a LIVE sibling of the
+   AGENTS bar — the base class supplies the dark field, the tracked caps
+   title, the hover wash and the spring press; nothing to strip anymore. A
+   click minimizes the Local list and the chevron mirrors the state; the
+   context menu renames the section (the switcher's Rename action, wired to
+   the same switcherLabels.local). */
+
+/* The minimized Local section (issue 152 PO round 2, v2.1.0): the Agents dock
+   takes the freed height — the dock itself stretches and, when its rows
+   body is mounted, the body flexes instead of the persisted split height
+   (the inline style steps aside in the JSX). */
+.agents-dock.is-solo {
+  flex: 1 1 auto;
 }
 
-.agents-header.is-static:hover {
-  background: var(--bg-sidebar-active);
-  color: var(--text-dim);
-}
-
-.agents-header.is-static:active {
-  transform: none;
+.agents-dock.is-solo .agents-dock-body {
+  flex: 1;
+  min-height: 0;
 }
 
 /* ---- Boot skeletons (quickupdate 2026-11-18) ------------------------------
