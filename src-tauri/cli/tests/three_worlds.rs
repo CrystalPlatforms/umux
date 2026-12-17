@@ -601,6 +601,30 @@ fn offline_settings_cover_every_app_domain_key() {
     let (_, _, code) = run(dir.path(), &["settings", "set", "accent", "#FFF", "--desk"]);
     assert_eq!(code, Some(1), "uppercase is refused on SET");
 
+    // bg (#166, v2.1.0 PO round 3): the accent contract verbatim against the
+    // INDEPENDENT field — a strict hex persists and survives reload;
+    // "default" clears; junk is refused; setting one never touches the other.
+    let (_, stderr, code) = run(dir.path(), &["settings", "set", "accent", "#6aa0ff", "--desk", "--json"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let (_, stderr, code) = run(dir.path(), &["settings", "set", "bg", "#112233", "--desk", "--json"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let (stdout, _, _) = run(dir.path(), &["settings", "get", "bg", "--desk", "--json"]);
+    let doc: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(doc["value"], "#112233");
+    let saved = std::fs::read_to_string(dir.path().join("settings.json")).unwrap();
+    assert!(saved.contains(r##""bg":"#112233""##), "the wire key persists: {saved}");
+    assert!(saved.contains(r##""accent":"#6aa0ff""##), "accent untouched by the bg set: {saved}");
+    let (_, _, code) = run(dir.path(), &["settings", "set", "bg", "default", "--desk"]);
+    assert_eq!(code, Some(0));
+    let (stdout, _, _) = run(dir.path(), &["settings", "get", "bg", "--desk", "--json"]);
+    let doc: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(doc["value"], "default");
+    let (stdout, _, _) = run(dir.path(), &["settings", "get", "accent", "--desk", "--json"]);
+    let doc: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(doc["value"], "#6aa0ff", "clearing bg never touched accent");
+    let (_, _, code) = run(dir.path(), &["settings", "set", "bg", "#ABC", "--desk"]);
+    assert_eq!(code, Some(1), "junk is refused on SET");
+
     // An unknown key is settingNotFound (exit 1), and the enumeration names
     // the whole surface.
     let (_, stderr, code) = run(dir.path(), &["settings", "set", "analytics-enabled", "true", "--desk", "--json"]);
@@ -609,6 +633,7 @@ fn offline_settings_cover_every_app_domain_key() {
     assert_eq!(err["code"], "settingNotFound");
     assert!(err["next"][0].as_str().unwrap().contains("livebar-enabled"), "{err}");
     assert!(err["next"][0].as_str().unwrap().contains("accent"), "{err}");
+    assert!(err["next"][0].as_str().unwrap().contains("bg"), "{err}");
 }
 
 // --- the stale-socket path still cleans up -------------------------------------

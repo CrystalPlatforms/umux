@@ -228,6 +228,38 @@ fn settings_set_accent_refuses_junk_naming_the_two_valid_shapes() {
     assert_eq!(saved.accent, None, "refused junk never persists");
 }
 
+// --- bg (#166, v2.1.0 PO round 3) ----------------------------------------------
+
+#[test]
+fn settings_set_bg_refuses_junk_naming_the_two_valid_shapes() {
+    let store = tempfile::tempdir().unwrap();
+
+    // Junk values are badParams in --json mode; the refusal names BOTH
+    // valid shapes (default / #rrggbb) — the accent case verbatim against
+    // the INDEPENDENT bg field.
+    for junk in ["red", "#fff", "#GGGGGG", "#2F7D52"] {
+        let (_, stderr, code) = run(store.path(), &["settings", "set", "bg", junk, "--desk", "--json"]);
+        assert_eq!(code, Some(1), "{junk}");
+        let err = assert_error_object(&stderr, "badParams");
+        let message = err["message"].as_str().unwrap();
+        assert!(message.contains("default") && message.contains("#rrggbb"), "{junk}: {message}");
+    }
+
+    // The prose path keeps the same line.
+    let (_, stderr, code) = run(store.path(), &["settings", "set", "bg", "red", "--desk"]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        stderr,
+        "invalid bg \"red\" — use default or #rrggbb\n"
+    );
+
+    // Nothing was written: the store never gained a bg — and the accent
+    // stayed untouched too (a refused SET persists nothing at all).
+    let saved = SettingsStore::new(store.path().join("settings.json")).load();
+    assert_eq!(saved.bg, None, "refused junk never persists");
+    assert_eq!(saved.accent, None);
+}
+
 #[test]
 fn settings_set_json_prints_the_set_document() {
     let store = tempfile::tempdir().unwrap();

@@ -990,4 +990,61 @@ mod tests {
             assert!(!is_strict_accent_hex(junk), "{junk} must be refused");
         }
     }
+
+    // --- v2.1.0 PO round 3 (#166): the bg field -----------------------------
+    //
+    // The accent contract verbatim against the INDEPENDENT bg field: `None`
+    // (the stylesheet's own surfaces) or a strict lowercase `#rrggbb` the
+    // --bg-* family blends toward (the frontend's src/appBg.ts).
+
+    // AC1 (the additive rule): a pre-#166 file (no `bg` key) loads Ok with
+    // None — and the round trip keeps the two strict-hex fields apart (the
+    // wire key is the bare `bg`; setting one never carries the other).
+    #[test]
+    fn bg_is_additive_round_trips_and_stays_independent_of_accent() {
+        // The shape every pre-#166 file has: accent possibly set, bg absent.
+        let (s, status) = parse_settings_with_status(r##"{"accent":"#2f7d52"}"##);
+        assert_eq!(status, ConfigStatus::Ok, "a missing bg is not junk");
+        assert_eq!(s.bg, None, "no bg key = the stylesheet's own surfaces");
+        assert_eq!(s.accent.as_deref(), Some("#2f7d52"), "accent untouched");
+
+        // A strict hex round-trips verbatim under the bare wire key, beside
+        // — never instead of — the accent.
+        let s = Settings {
+            accent: Some("#6aa0ff".into()),
+            bg: Some("#112233".into()),
+            ..Settings::default()
+        };
+        let text = serialize_settings(&s);
+        assert!(text.contains(r##""bg":"#112233""##), "got: {text}");
+        assert!(text.contains(r##""accent":"#6aa0ff""##), "got: {text}");
+        assert_eq!(parse_settings(&text), s);
+
+        // The default serializes as an explicit null (the accent precedent).
+        let text = serialize_settings(&Settings::default());
+        assert!(text.contains(r#""bg":null"#), "got: {text}");
+    }
+
+    // AC (junk-tolerant LOAD): anything that is not a strict lowercase
+    // #rrggbb coerces to None — never poisoning the field, never tripping
+    // the fallback, never touching the rest (the accent included).
+    #[test]
+    fn bg_junk_coerces_to_none_on_load() {
+        for junk in [
+            "\"red\"",       // a named color
+            "\"#fff\"",      // the short form
+            "\"#GGGGGG\"",   // non-hex digits
+            "\"#1122FF\"",   // uppercase (SET is strict; LOAD keeps the contract)
+            "\"112233\"",    // missing the '#'
+            "\"#1122334\"",  // seven digits
+            "5",             // a non-string
+        ] {
+            let doc = format!(r##"{{"bg":{junk},"accent":"#2f7d52","notificationsEnabled":false}}"##);
+            let (s, status) = parse_settings_with_status(&doc);
+            assert_eq!(s.bg, None, "junk {junk} must coerce to None");
+            assert_eq!(status, ConfigStatus::Ok, "junk {junk} must NOT trip the fallback");
+            assert_eq!(s.accent.as_deref(), Some("#2f7d52"), "accent survives {junk}");
+            assert!(!s.notifications_enabled, "the rest of the file survives {junk}");
+        }
+    }
 }
