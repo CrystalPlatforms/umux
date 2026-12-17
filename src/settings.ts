@@ -66,6 +66,14 @@ export type Settings = {
   // strict (applySettingByKey's 'accent' case, the CLI's twin). The root
   // variables land through src/accent.ts.
   accent: 'default' | string
+  // #166 (v2.1.0 PO round 3): the Background setting — the SAME value model
+  // as accent, INDEPENDENT of it (accent colors elements, bg tints the big
+  // surfaces): 'default' (today's dark look, the Rust store's None) or a
+  // STRICT lowercase #rrggbb the surface family blends toward (src/appBg.ts,
+  // the accent.ts pattern). Junk coerces to 'default' on LOAD; SET is strict
+  // (applySettingByKey's 'bg' case, the CLI's twin). Separate persistence:
+  // picking one never touches the other.
+  bg: 'default' | string
 }
 
 // The Livebar's 9-segment pool (plan decision 5) — the same names the Rust
@@ -130,6 +138,7 @@ export const defaultSettings: Settings = {
   switcherLabels: { ...DEFAULT_SWITCHER_LABELS },
   livebar: { enabled: true, segments: [...DEFAULT_LIVEBAR_SEGMENTS] },
   accent: 'default',
+  bg: 'default',
 }
 
 /// Coerce an unknown invoke payload into a complete Settings object: missing
@@ -218,6 +227,12 @@ export function coerceSettings(raw: unknown): Settings {
       typeof r.accent === 'string' && isStrictAccentHex(r.accent)
         ? r.accent
         : 'default',
+    // #166 (v2.1.0 PO round 3): the bg field's junk-tolerant load — the
+    // accent coercion verbatim (only a strict lowercase #rrggbb survives;
+    // everything else loads as 'default', the stylesheet's own surfaces).
+    // INDEPENDENT of accent: a junk bg never disturbs a saved accent and
+    // vice versa.
+    bg: typeof r.bg === 'string' && isStrictAccentHex(r.bg) ? r.bg : 'default',
   }
 }
 

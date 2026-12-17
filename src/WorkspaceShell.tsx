@@ -149,6 +149,7 @@ import type { ImportPreview, ImportPreviewGroup } from './importWizard'
 import { coerceSettings, defaultSettings, type Settings } from './settings'
 // #139 (v2.1.0): the accent setting paints the root custom properties.
 import { applyAccentVars } from './accent'
+import { applyBgVars } from './appBg'
 // v2.1.0 UX polish: mount-through-exit for the menus, dropdowns and modals
 // (the `.is-closing` hold), with the content frozen for the value-driven ones.
 import { usePopPresence, usePopShown } from './popPresence'
@@ -1880,6 +1881,16 @@ export function WorkspaceShell() {
   useEffect(() => {
     applyAccentVars(document.documentElement.style, settings.accent)
   }, [settings.accent])
+
+  // Background (#166, v2.1.0 PO round 3): the setting tints the WHOLE
+  // surface family (--bg-app / --bg-sidebar / hovers / wells / elevated) —
+  // a low-alpha blend toward the picked color, applied live like the
+  // accent; 'default' removes the overrides and today's dark look stands.
+  // INDEPENDENT of the accent effect above: two settings, two palettes, two
+  // effects (a bg pick never touches the accent vars and vice versa).
+  useEffect(() => {
+    applyBgVars(document.documentElement.style, settings.bg)
+  }, [settings.bg])
 
   // The docked Agents View split seeds from the same settings fetch (F5):
   // null = the CSS default height.
