@@ -29,8 +29,8 @@ import { JSDOM } from "jsdom";
 //    teaser sections proposed in the same phase were REMOVED at Adam's
 //    direction (2026-09-30) — they cluttered the page. The roadmap carries
 //    every released version and every planned one, one short line each
-//    (mirroring the 2026-09-12 renumbered master-PRD roadmap: Live CLI
-//    v1.8.0, umux Terminal v1.9.0 are current; Agents View v2.0.0,
+//    (mirroring the 2026-09-12 renumbered master-PRD roadmap: umux
+//    Livebar + Agents View v2.0.0 are current; herdr import v2.1.0,
 //    …, Ecosystem v3.0.0 planned). Internal anchors
 //    must resolve to real ids; "no dead external links" is asserted as a
 //    destination WHITELIST (we can't fetch the network from a unit test —
@@ -556,7 +556,7 @@ describe("umux landing page — roadmap (Issue #91, Phase 9)", () => {
     it("lists every shipped release up to the current one", () => {
         // The full release history in one short line per version — from the
         // first feature release to the current one. Exactly ONE entry may
-        // be marked current, and it must be v1.9.0 (umux Terminal).
+        // be marked current, and it must be v2.0.0 (umux Livebar).
         const doc = parse();
         const roadmap = doc.querySelector("section.roadmap#roadmap");
         expect(roadmap, "roadmap section missing").toBeTruthy();
@@ -577,6 +577,7 @@ describe("umux landing page — roadmap (Issue #91, Phase 9)", () => {
             "v1.8.5",
             "v1.8.6",
             "v1.9.0",
+            "v2.0.0",
         ]) {
             expect(text, `shipped version ${version} missing`).toContain(version);
         }
@@ -585,24 +586,25 @@ describe("umux landing page — roadmap (Issue #91, Phase 9)", () => {
         expect(text).toMatch(/core session/);
         expect(text).toMatch(/live cli/);
         expect(text).toMatch(/terminal/);
+        expect(text).toMatch(/livebar/);
+        expect(text).toMatch(/agents view/);
 
         const items = [...roadmap!.querySelectorAll(".timeline-item")];
         const current = items.filter((i) => i.classList.contains("now"));
         expect(current, "exactly one roadmap entry may be current").toHaveLength(1);
-        expect(current[0]?.textContent ?? "").toMatch(/v1\.9\.0/);
+        expect(current[0]?.textContent ?? "").toMatch(/v2\.0\.0/);
     });
 
     it("lists every planned release without drowning in detail", () => {
-        // The planned ladder, one short line each — v2.0.0 through v2.6.0
+        // The planned ladder, one short line each — v2.1.0 through v2.6.0
         // plus the v3.0.0 ecosystem finale (development branch). Each line
-        // stays a headline: no dates, no scope essays. v1.8.0 (Live CLI)
-        // and v1.9.0 (Terminal) shipped and moved to the shipped history.
+        // stays a headline: no dates, no scope essays. v2.0.0 (Livebar +
+        // Agents View) shipped and moved to the shipped history.
         const doc = parse();
         const roadmap = doc.querySelector("section.roadmap#roadmap");
         expect(roadmap, "roadmap section missing").toBeTruthy();
         const text = (roadmap?.textContent ?? "").toLowerCase();
         for (const [version, topic] of [
-            ["v2.0.0", "agents view"],
             ["v2.1.0", "herdr"],
             ["v2.2.0", "command palette"],
             ["v2.3.0", "pinned tabs"],
