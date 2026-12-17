@@ -106,16 +106,16 @@ export function TerminalSurface({
   // a running counter per tab is what the shell sends. Absent = the effect
   // runs once per mount, as it always has.
   restartToken?: number
-  // The Sleep action (v2.1.0 PO round 2): a sleeping surface FREEZES —
-  // keystrokes are dropped (never queued: a woken process must not find a
-  // typed command waiting), output rendering is PAUSED (bytes buffer in
-  // order, capped, and flush into the terminal on wake, so the screen
-  // catches up byte-identically). The OS-level half of the freeze lives
-  // backend-side (pty_suspend); this prop is the UI half — and the WHOLE
-  // freeze for the backends that cannot suspend (Storestation daemon
-  // sessions, remote panels). PO round 3: the freeze is INVISIBLE — no
-  // badge, no placeholder; the shell just switches away on Sleep.
-  asleep?: boolean
+  // The Sleep action (v2.1.0 PO round 4, ref #162): Sleep IS Close — the
+  // host removes the element through the plain close ops, and the ONE
+  // difference underneath is that the panels' PTYs are SUSPENDED
+  // (pty_suspend) instead of killed. This prop is the LIVE getter the
+  // surface consults at TEARDOWN time: a panel that reads true there was
+  // slept, not closed — its PTY must stay suspended in the backend, so the
+  // teardown skips the close invoke. A getter, not a captured boolean: the
+  // slept panel unmounts in the very commit that would first render it
+  // asleep, so a value snapped at render would always miss.
+  asleep?: () => boolean
   // Reports the backend PTY/SSH id assigned to this surface (v0.2 Phase 4
   // / #28): this component owns the panelId↔ptyId mapping, and the close-
   // confirmation check needs it ("is a live process running in THIS panel?").
@@ -145,30 +145,6 @@ export function TerminalSurface({
   // carrying a failure message) sets this; the panel then shows a clear error
   // instead of a blank, dead surface (Phase 16 / Issue #17, AC1 + AC2).
   const [error, setError] = useState<string | null>(null)
-  // The Sleep state mirror (prop -> ref, v2.1.0 PO round 2): the mount
-  // effect's closures (the output listener, onData, the batcher) must read
-  // the CURRENT sleep state on every event without re-booting the terminal
-  // — the boot effect runs once per restart token, not per prop change.
-  const asleepRef = useRef(asleep === true)
-  asleepRef.current = asleep === true
-  // The bytes that arrived while asleep, IN ORDER (v2.1.0 PO round 2). The
-  // cap is the same bounded-loss trade the WriteBatcher makes: past 4 MiB
-  // the OLDEST buffered chunk drops — a frozen screen never needs more,
-  // and an unbounded buffer under a chatty daemon session would grow
-  // forever. Flushed into the terminal on wake, in order.
-  const sleepBufRef = useRef<Uint8Array[]>([])
-  const sleepBufBytesRef = useRef(0)
-  // The wake flush itself is registered by the mount effect (it owns the
-  // `term` closure); the asleep effect below just calls it.
-  const wakeFlushRef = useRef<(() => void) | null>(null)
-
-  // Wake (v2.1.0 PO round 2): `asleep` flipping to false flushes the paused
-  // bytes into the terminal in order — the screen catches up with everything
-  // that happened while the panel was frozen.
-  useEffect(() => {
-    if (asleep) return
-    wakeFlushRef.current?.()
-  }, [asleep])
 
   useEffect(() => {
     const container = containerRef.current
@@ -444,31 +420,8 @@ export function TerminalSurface({
         now: () => performance.now(),
       })
       const writeToTerm = (bytes: Uint8Array) => {
-        // Sleep (v2.1.0 PO round 2): while asleep the panel's bytes PAUSE
-        // here — buffered in order and flushed on wake. For a
-        // process-suspended panel nothing arrives anyway (the OS froze the
-        // producer); this pause is what makes the UI freeze a real freeze
-        // for the backends that cannot suspend.
-        if (asleepRef.current) {
-          sleepBufRef.current.push(bytes)
-          sleepBufBytesRef.current += bytes.length
-          if (sleepBufBytesRef.current > 4 * 1024 * 1024) {
-            const dropped = sleepBufRef.current.shift()
-            sleepBufBytesRef.current -= dropped?.length ?? 0
-          }
-          return
-        }
         const immediate = batcher.push(bytes)
         if (immediate != null) term.write(immediate)
-      }
-      // The wake flush (see the asleep effect above): drains the paused
-      // bytes straight into the terminal, bypassing the batcher's coalescing
-      // — the catch-up write is one-shot and already ordered.
-      wakeFlushRef.current = () => {
-        const parts = sleepBufRef.current
-        sleepBufRef.current = []
-        sleepBufBytesRef.current = 0
-        for (const part of parts) term.write(part)
       }
 
       // One flush per animation frame drains anything buffered by maxAge. rAF is
@@ -630,10 +583,6 @@ export function TerminalSurface({
         // Enter additionally reports a PROMPT SUBMITTED (model v2: a present
         // AI CLI is now working on it, even while thinking silently).
         term.onData((data) => {
-          // A sleeping panel takes no keystrokes (v2.1.0 PO round 2) — input
-          // is DROPPED, never queued: a frozen process waking up must not
-          // find a command that typed itself while it slept.
-          if (asleepRef.current) return
           onUserInput?.(/[\r\n]/.test(data))
           void invoke(writeCmd, { id: panelId, data })
         })
@@ -685,8 +634,6 @@ export function TerminalSurface({
         window.clearInterval(paintTimer)
         window.clearTimeout(resizeTimer)
         pendingResize = null
-        // The flush closure dies with the terminal it wrote to.
-        wakeFlushRef.current = null
         // Flush any output still buffered from the last frame so closing a panel
         // never silently drops bytes.
         const remaining = batcher.flush()
@@ -697,7 +644,14 @@ export function TerminalSurface({
         void unlistenExitP.then((fn) => fn())
         void unlistenCompletionP.then((fn) => fn())
         void opened.then(() => {
-          if (panelId != null) void invoke(closeCmd, { id: panelId })
+          // Sleep (v2.1.0 PO round 4, ref #162): a panel that reads asleep at
+          // teardown was SLEPT, not closed — Sleep removed the element
+          // through the plain close ops, but the PTY is SUSPENDED and must
+          // stay that way in the background. Skip the close; the backend
+          // keeps the frozen process (and reaps it at app exit).
+          if (panelId != null && asleep?.() !== true) {
+            void invoke(closeCmd, { id: panelId })
+          }
         })
         term.dispose()
         termRef.current = null

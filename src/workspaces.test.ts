@@ -37,7 +37,6 @@ import {
   moveTabsToWorkspace,
   closeTabs,
   separateTab,
-  sleepSwitchAway,
   activeTabOf,
   moveNode,
   moveNodes,
@@ -3012,87 +3011,5 @@ describe('panelJumpActions / applyJumpActions', () => {
     expect(folded).toEqual(manual)
     // A second jump on the landed state is a no-op.
     expect(panelJumpActions(folded, 'p-1')).toEqual([])
-  })
-})
-
-// Sleep's switch-away (v2.1.0 PO round 3, ref #162): SLEEPING freezes a
-// panel's PTY and moves ACTIVATION exactly the way a Close leaves things —
-// the active tab hands to the next surviving neighbor (else the previous,
-// closeTab's rule), the active workspace to the next OPEN workspace in
-// display order (else the previous, pickReplacementActive's walk with the
-// sleeping set excluded). The sleeping members STAY in their lists (Wake
-// lives in this same context menu); Sleep of the ONLY tab is the close-side
-// no-op (a workspace keeps at least one tab). No chip, no CSS anywhere —
-// these pin the pure half; the PTY mechanics (keystroke drop, buffered
-// output flushed on Wake) are HITL.
-describe('sleepSwitchAway (v2.1.0 PO round 3, ref #162)', () => {
-  it('sleeping the active tab hands activation to the NEXT neighbor (closeTab’s rule)', () => {
-    const s = twoWorkspaceState(['a1', 'a2', 'a3'], ['b1'])
-    const next = sleepSwitchAway(s, [], { workspaceId: 'ws-a', tabIds: ['a1'] })
-    expect(next.activeTabId['ws-a']).toBe('a2')
-    expect(next.activeId).toBe('ws-a') // the workspace itself stays active
-  })
-
-  it('with no next neighbor the PREVIOUS one takes over (closeTab again)', () => {
-    const s = switchTab(twoWorkspaceState(['a1', 'a2', 'a3'], ['b1']), 'ws-a', 'a3')
-    const next = sleepSwitchAway(s, [], { workspaceId: 'ws-a', tabIds: ['a3'] })
-    expect(next.activeTabId['ws-a']).toBe('a2')
-  })
-
-  it('a batch sleep lands on the first survivor after the ACTIVE tab', () => {
-    const s = twoWorkspaceState(['a1', 'a2', 'a3', 'a4'], ['b1'])
-    const next = sleepSwitchAway(s, [], { workspaceId: 'ws-a', tabIds: ['a1', 'a2'] })
-    expect(next.activeTabId['ws-a']).toBe('a3')
-  })
-
-  it('Sleep of the ONLY tab is a no-op — the tab and its activation stay', () => {
-    const s = twoWorkspaceState(['a1'], ['b1'])
-    expect(sleepSwitchAway(s, [], { workspaceId: 'ws-a', tabIds: ['a1'] })).toBe(s)
-  })
-
-  it('the sleeping tab STAYS in its tab bar (Wake lives in the same menu)', () => {
-    const s = twoWorkspaceState(['a1', 'a2', 'a3'], ['b1'])
-    const next = sleepSwitchAway(s, [], { workspaceId: 'ws-a', tabIds: ['a1'] })
-    expect(tabOrder(next, 'ws-a')).toEqual(['a1', 'a2', 'a3'])
-  })
-
-  it('sleeping the active workspace hands to the NEXT OPEN workspace in display order', () => {
-    const s = twoWorkspaceState(['a1'], ['b1'])
-    const next = sleepSwitchAway(s, ['ws-a'], null)
-    expect(next.activeId).toBe('ws-b')
-    // The workspace STAYS on its lists — sidebar entry and open shell record.
-    expect(next.workspaces.map((w) => w.id)).toEqual(['ws-a', 'ws-b'])
-    expect(next.openIds).toEqual(['ws-a', 'ws-b'])
-  })
-
-  it('a closed neighbor is skipped — the walk continues to the next open one', () => {
-    const base = twoWorkspaceState(['a1'], ['b1'])
-    const s: WorkspaceState = {
-      ...base,
-      workspaces: [
-        ...base.workspaces,
-        { id: 'ws-c', name: 'C', tabs: [tabOf('c1')] },
-      ],
-      order: ['ws-a', 'ws-b', 'ws-c'],
-      openIds: ['ws-a', 'ws-c'], // ws-b closed
-    }
-    const next = sleepSwitchAway(s, ['ws-a'], null)
-    expect(next.activeId).toBe('ws-c')
-  })
-
-  it('nothing open AFTER the sleeping one — the fallback walks BACKWARD', () => {
-    const s = { ...twoWorkspaceState(['a1'], ['b1']), activeId: 'ws-b' }
-    const next = sleepSwitchAway(s, ['ws-b'], null)
-    expect(next.activeId).toBe('ws-a')
-  })
-
-  it('sleeping a NON-active workspace changes nothing (the same state back)', () => {
-    const s = twoWorkspaceState(['a1'], ['b1'])
-    expect(sleepSwitchAway(s, ['ws-b'], null)).toBe(s)
-  })
-
-  it('sleeping a tab that is NOT the workspace’s active one changes nothing', () => {
-    const s = twoWorkspaceState(['a1', 'a2'], ['b1'])
-    expect(sleepSwitchAway(s, [], { workspaceId: 'ws-a', tabIds: ['a2'] })).toBe(s)
   })
 })

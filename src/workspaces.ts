@@ -1497,67 +1497,6 @@ export function closeTabs(
   return next
 }
 
-/// The Sleep action's instant switch (v2.1.0 PO round 3): after SLEEPING, the
-/// view leaves the frozen panels exactly the way a Close leaves them — the
-/// active WORKSPACE moves off `workspaceIds` (the next OPEN workspace in
-/// display order, else the previous one — pickReplacementActive's walk with
-/// the sleeping set as the exclusion) and workspace `sleepingTabs`
-/// .workspaceId's active TAB moves off `sleepingTabs.tabIds` (the next
-/// surviving tab, else the previous — closeTab's neighbor rule). The
-/// sleeping members STAY in their lists (Wake lives in the same context
-/// menu); only activation moves, and both are RUNTIME records — nothing to
-/// persist. Each half no-ops when the active member is not among the
-/// sleeping ones, when no survivor exists (Sleep of the ONLY tab is the
-/// close-side no-op: a workspace keeps at least one tab) and when nothing
-/// changes.
-export function sleepSwitchAway(
-  state: WorkspaceState,
-  workspaceIds: readonly string[],
-  sleepingTabs: { workspaceId: string; tabIds: readonly string[] } | null,
-): WorkspaceState {
-  const sleepingWs = new Set(workspaceIds)
-  let activeId = state.activeId
-  if (activeId != null && sleepingWs.has(activeId)) {
-    const wsIds = new Set(state.workspaces.map((w) => w.id))
-    const ids = state.order.filter((id) => wsIds.has(id))
-    const idx = ids.indexOf(activeId)
-    const after = ids
-      .slice(idx + 1)
-      .find((id) => !sleepingWs.has(id) && state.openIds.includes(id))
-    if (after != null) activeId = after
-    else {
-      const before = ids
-        .slice(0, idx)
-        .reverse()
-        .find((id) => !sleepingWs.has(id) && state.openIds.includes(id))
-      activeId = before ?? null
-    }
-  }
-  let activeTabId = state.activeTabId
-  if (sleepingTabs != null) {
-    const { workspaceId, tabIds } = sleepingTabs
-    const current = state.activeTabId[workspaceId]
-    if (current != null && tabIds.includes(current)) {
-      const tabs = state.workspaces.find((w) => w.id === workspaceId)?.tabs ?? []
-      const sleeping = new Set(tabIds)
-      const idx = tabs.findIndex((t) => t.id === current)
-      if (idx !== -1) {
-        const nextTab =
-          tabs
-            .slice(idx + 1)
-            .find((t) => !sleeping.has(t.id)) ??
-          tabs
-            .slice(0, idx)
-            .reverse()
-            .find((t) => !sleeping.has(t.id))
-        if (nextTab != null) activeTabId = { ...activeTabId, [workspaceId]: nextTab.id }
-      }
-    }
-  }
-  if (activeId === state.activeId && activeTabId === state.activeTabId) return state
-  return { ...state, activeId, activeTabId }
-}
-
 /// Separate a SPLIT tab into one tab per panel (#121): every split terminal
 /// becomes its own tab — its own folder line and chip in the sidebar — so a
 /// workspace can show as many statuses as it runs terminals. The panels keep
