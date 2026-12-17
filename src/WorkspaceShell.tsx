@@ -208,6 +208,14 @@ import {
 // then clears it — exactly the palette rows' "again to clear" semantics).
 const CUSTOM_COLOR_SEED = '#6aa0ff'
 
+/// Render-only name truncation (PO round 4): a DISPLAYED label longer than
+/// `max` characters shows the first `max` plus an ellipsis. Storage never
+/// truncates — the name behind the label is untouched, so renames, folder
+/// lines and tooltips keep the full string.
+function truncateLabel(name: string, max: number): string {
+  return name.length > max ? `${name.slice(0, max)}…` : name
+}
+
 // --- Context menu state ------------------------------------------------------
 
 /// The sidebar view switcher's tabs (#130, v2.0.0). The keys double as the
@@ -4391,7 +4399,7 @@ export function WorkspaceShell() {
               }}
             >
               <span className="agents-header__title">
-                {settings.switcherLabels.local}
+                {truncateLabel(settings.switcherLabels.local, 22)}
               </span>
               <IconChevronDown
                 className={`agents-header__chevron${dockedLocalCollapsed ? '' : ' is-open'}`}
@@ -5219,7 +5227,7 @@ export function WorkspaceShell() {
                           />
                         ) : (
                           <>
-                            <span className="tab-name">{label}</span>
+                            <span className="tab-name">{truncateLabel(label, 12)}</span>
                             {/* Unread badge (#56): a dot after the name while
                                 any pane of this tab waits unread — clears the
                                 moment the panel is viewed (F1's model). */}
