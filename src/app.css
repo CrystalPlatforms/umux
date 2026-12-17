@@ -21,6 +21,22 @@
      toggle) — dark for legibility on the bright blue. */
   --on-accent: #0b1020;
 
+  /* The Custom… swatch's rainbow wheel (#163 PO round, v2.1.0): a full
+     conic sweep of the hue range painted over the native color input's
+     swatch, so "Custom" reads as "any color", never as one more palette
+     entry. First and last stop match — no visible seam at 0°. */
+  --rainbow-swatch: conic-gradient(
+    #ff5959,
+    #ff9c40,
+    #ffd93d,
+    #6bd968,
+    #3fc1c9,
+    #4d8dff,
+    #8c6bff,
+    #d05fd0,
+    #ff5959
+  );
+
   --danger: #ff6b6b;
 
   /* Agent status dot (v0.2 Phase 2 / #26): working = pulsing amber,
@@ -1054,7 +1070,10 @@ body {
 /* The Custom color entry's native picker (issue 163): the input itself IS
    the dot — clicking it (or anywhere on its row) opens the OS color dialog.
    The browser's own chrome is stripped so only the swatch shows, rounded
-   like .menu-color-dot. */
+   like .menu-color-dot. The swatch paints the RAINBOW wheel (#163 PO round,
+   v2.1.0): the conic sweep rides on top of the swatch's own background
+   (background-image always paints above background-color), so "Custom"
+   never reads as a solid palette entry in any engine. */
 .menu-color-input {
   width: 12px;
   height: 12px;
@@ -1075,11 +1094,14 @@ body {
 .menu-color-input::-webkit-color-swatch {
   border: 1px solid var(--border-soft);
   border-radius: 50%;
+  background-color: transparent;
+  background-image: var(--rainbow-swatch);
 }
 
 .menu-color-input::-moz-color-swatch {
   border: 1px solid var(--border-soft);
   border-radius: 50%;
+  background: var(--rainbow-swatch);
 }
 
 /* Tab bar color swatch (#70 / v1.5.0): same square chip as the sidebar one,
@@ -2195,7 +2217,9 @@ body.is-dragging * {
 }
 
 /* The Custom entry: the native color input IS the swatch (same contract as
-   the color menu's Custom dot, issue 163); the browser chrome is stripped. */
+   the color menu's Custom dot, issue 163); the browser chrome is stripped.
+   The swatch paints the RAINBOW wheel (#163 PO round, v2.1.0) — the same
+   conic sweep the menu's Custom entry wears. */
 .accent-swatch--custom {
   appearance: none;
   -webkit-appearance: none;
@@ -2210,11 +2234,14 @@ body.is-dragging * {
 .accent-swatch--custom::-webkit-color-swatch {
   border: 1px solid var(--border-soft);
   border-radius: 50%;
+  background-color: transparent;
+  background-image: var(--rainbow-swatch);
 }
 
 .accent-swatch--custom::-moz-color-swatch {
   border: 1px solid var(--border-soft);
   border-radius: 50%;
+  background: var(--rainbow-swatch);
 }
 
 /* Default: a swatch with a diagonal split (the "off" gesture), like the
