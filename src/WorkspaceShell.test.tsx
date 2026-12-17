@@ -5523,11 +5523,12 @@ describe('sidebar width persists across restarts (quickupdate 2026-09-12)', () =
 // its split terminals into separate TABS (one tab per panel), so every
 // terminal earns its own folder line + Status chip in the sidebar. The
 // panels keep their live shells — the pure layer (workspaces.separateTab)
-// owns that; here we test the WIRING: the menu entry, its enabled state,
-// and that the gesture persists the new tab structure.
+// owns that; here we test the WIRING: the menu entry, its visibility, and
+// that the gesture persists the new tab structure.
 // Assumptions encoded:
 //  - the menu item lives among the tab-scoped actions (after the splits);
-//  - it is DISABLED with an explanatory title on a single-panel tab;
+//  - PO round 4: it APPEARS only on a tab that HOLDS a split — a
+//    single-panel tab offers NO Separate entry at all (not a disabled one);
 //  - NOT tested here: PTY reuse on remount (HITL — TerminalSurface is mocked).
 describe('Separate in the tab context menu (#121)', () => {
   const seedSplitTab = () => {
@@ -5594,7 +5595,7 @@ describe('Separate in the tab context menu (#121)', () => {
     })
   })
 
-  it('disables Separate on a single-panel tab with an explanatory title', async () => {
+  it('offers NO Separate entry on a single-panel tab (PO round 4: absent, not disabled)', async () => {
     invokeMock.mockImplementation((cmd: string) => {
       if (cmd === 'load_settings') return Promise.resolve({})
       if (cmd === 'load_workspaces')
@@ -5614,9 +5615,11 @@ describe('Separate in the tab context menu (#121)', () => {
     const panel = await screen.findByTestId('panel-ws-1')
     fireEvent.contextMenu(within(panel).getAllByRole('tab')[0])
 
-    const item = await screen.findByRole('menuitem', { name: /^separate$/i })
-    expect(item).toBeDisabled()
-    expect(item.getAttribute('title')).toMatch(/split/i)
+    // The menu itself is up (Rename tab renders) — Separate is simply gone.
+    await screen.findByRole('menuitem', { name: /^rename tab$/i })
+    expect(
+      screen.queryByRole('menuitem', { name: /^separate$/i }),
+    ).not.toBeInTheDocument()
   })
 })
 

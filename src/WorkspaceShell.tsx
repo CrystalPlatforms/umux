@@ -5992,22 +5992,22 @@ export function WorkspaceShell() {
                     <IconLayoutRows />
                     Split vertical
                   </button>
-                  <button
-                    className="menu-item"
-                    role="menuitem"
-                    // Separate (#121): the tab's split terminals become
-                    // separate tabs — each with its own folder line + status
-                    // chip in the sidebar. Meaningful only when the tab
-                    // actually HOLDS a split; a single-panel tab says so.
-                    disabled={!separable}
-                    title={
-                      separable ? undefined : 'Nothing to separate — split the tab first'
-                    }
-                    onClick={separateFromMenu}
-                  >
-                    <IconArrowsSplit2 />
-                    Separate
-                  </button>
+                  {/* Separate (#121): the tab's split terminals become
+                      separate tabs — each with its own folder line + status
+                      chip in the sidebar. PO round 4: the entry shows ONLY
+                      while the tab HOLDS a split (more than one panel); a
+                      single-panel tab has nothing to separate, so the menu
+                      item is absent — not disabled. */}
+                  {separable && (
+                    <button
+                      className="menu-item"
+                      role="menuitem"
+                      onClick={separateFromMenu}
+                    >
+                      <IconArrowsSplit2 />
+                      Separate
+                    </button>
+                  )}
                   <button
                     className="menu-item"
                     role="menuitem"
