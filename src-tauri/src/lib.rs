@@ -271,6 +271,24 @@ fn pty_close(driver: State<'_, RouterDriver>, id: u32) -> Result<(), String> {
     Ok(())
 }
 
+/// The Sleep action's OS half (v2.1.0 PO round 2): freeze a panel's processes
+/// (Unix SIGSTOP on the terminal's foreground group / Windows NtSuspendProcess
+/// over the shell's descendant tree). The bool answers "suspended at the
+/// process level": `false` means this panel's backend cannot suspend (a
+/// Storestation daemon session — the protocol has no sleep op — or a remote
+/// panel), and the UI applies its own freeze fallback instead.
+#[tauri::command]
+fn pty_suspend(driver: State<'_, RouterDriver>, id: u32) -> Result<bool, String> {
+    driver.pty_suspend(id).map_err(|e| e.to_string())
+}
+
+/// Wake — the Sleep undo. `true` when the panel is running again (or never
+/// was OS-suspended: the soft-frozen panels resume UI-side only).
+#[tauri::command]
+fn pty_resume(driver: State<'_, RouterDriver>, id: u32) -> Result<bool, String> {
+    driver.pty_resume(id).map_err(|e| e.to_string())
+}
+
 /// Opt-in pipeline diagnostics (issue #75 hunt): the frontend periodically
 /// reports how many characters a panel's DOM currently holds. Numbers only —
 /// no terminal content ever crosses this boundary. Logged only while the
@@ -2363,6 +2381,8 @@ pub fn run() {
             pty_write,
             pty_resize,
             pty_close,
+            pty_suspend,
+            pty_resume,
             pty_is_busy,
             pty_debug_paint,
             panel_cwds,

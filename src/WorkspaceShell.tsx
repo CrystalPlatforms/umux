@@ -197,6 +197,7 @@ import {
   IconArrowsDiagonal,
   IconArrowsDiagonalMinimize,
   IconSettings,
+  IconMoonStars,
 } from '@tabler/icons-react'
 
 // The Custom color entry's uncontrolled seed (issue 163): the native
@@ -346,9 +347,13 @@ type PanelSurfacesProps = {
   // activePanelId === p.id` here); an unread pane wears a RING. This is not
   // a status chip: chips stay on the workspace rows (#37 rule).
   isPanelUnread: (panelId: string) => boolean
+  // The Sleep action (v2.1.0 PO round 2): the host owns the asleep set (the
+  // menu actions flip it); a sleeping pane freezes — the surface blocks its
+  // input, pauses its output rendering and wears the Sleeping badge.
+  isPanelAsleep: (panelId: string) => boolean
 }
 
-function PanelSurfaces({ workspaceId, workspaceName, tabId, layout, activePanelId, focused, firstLeafId, panels, zoomedPanelId, onToggleZoom, onResize, onResizeEnd, onClose, onFocusPanel, onPanelActivity, onPanelCompletion, onPanelViewportResize, onPanelUserInput, onPanelOpened, statuses, statusEnabled, shell, restartToken, isPanelUnread }: PanelSurfacesProps) {
+function PanelSurfaces({ workspaceId, workspaceName, tabId, layout, activePanelId, focused, firstLeafId, panels, zoomedPanelId, onToggleZoom, onResize, onResizeEnd, onClose, onFocusPanel, onPanelActivity, onPanelCompletion, onPanelViewportResize, onPanelUserInput, onPanelOpened, statuses, statusEnabled, shell, restartToken, isPanelUnread, isPanelAsleep }: PanelSurfacesProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
 
@@ -474,6 +479,9 @@ function PanelSurfaces({ workspaceId, workspaceName, tabId, layout, activePanelI
               onViewportResize={() => onPanelViewportResize(p.id)}
               onUserInput={(submitted) => onPanelUserInput(p.id, submitted)}
               onOpened={(ptyId) => onPanelOpened(p.id, ptyId, meta?.sshTarget !== undefined)}
+              // Sleep (v2.1.0 PO round 2): the surface freezes while the
+              // host's asleep set holds this pane.
+              asleep={isPanelAsleep(p.id)}
             />
             {statusEnabled && (
               <AgentStatusIndicator status={statuses[p.id] ?? 'idle'} />
@@ -2906,46 +2914,6 @@ export function WorkspaceShell() {
     setSelectedIds([])
   }
 
-  /// Close all (#53): closes every selected WORKSPACE (groups are skipped —
-  /// closing is a workspace concept). One busy check across all their local
-  /// panels; any live process opens the shared confirmation, none closes
-  /// immediately — the same ask-or-close contract the single close uses.
-  const batchCloseFromMenu = () => {
-    const ids = menuBatchIds
-    setMenu(null)
-    if (ids == null) return
-    const wsIds = ids.filter((id) =>
-      stateRef.current.workspaces.some((w) => w.id === id),
-    )
-    if (wsIds.length === 0) return
-    const locals = wsIds.flatMap((id) =>
-      panelIdsOf(stateRef.current, id)
-        .map((pid) => ptyIdsRef.current.get(pid))
-        .filter((e): e is PtyEntry => e != null && e.kind === 'local'),
-    )
-    const finish = () => {
-      setState(closeWorkspaces(stateRef.current, wsIds))
-      setSelectedIds([])
-      void snapshotAndPersist()
-    }
-    if (locals.length === 0) {
-      finish()
-      return
-    }
-    void Promise.all(
-      locals.map((e) =>
-        invoke<boolean>('pty_is_busy', { id: e.id }).catch(() => false),
-      ),
-    ).then((results) => {
-      const busyCount = results.filter(Boolean).length
-      if (busyCount === 0) {
-        finish()
-        return
-      }
-      setPendingClose({ kind: 'batch-close', workspaceIds: wsIds, busyCount })
-    })
-  }
-
   /// Delete all (#53): resolves the selection to the affected workspace set
   /// (selected groups contribute their whole subtrees) and opens ONE shared
   /// confirmation with the total count and the live-process warning. Confirm
@@ -3086,6 +3054,17 @@ export function WorkspaceShell() {
   // change between the press and the render.
   const menuTabBatchIds = menu?.tabBatchIds ?? null
   const showTabBatch = menuTabBatchIds != null && menuTabBatchIds.length > 1
+  // The batch TAB menu's Sleep depth (v2.1.0 PO round 2): ANY panel of ANY
+  // selected tab asleep flips the entry to Wake.
+  const tabBatchAsleep = (() => {
+    if (menu?.workspaceId == null || menuTabBatchIds == null) return false
+    const ws = state.workspaces.find((w) => w.id === menu.workspaceId)
+    if (ws == null) return false
+    return menuTabBatchIds.some((tid) => {
+      const tab = ws.tabs?.find((t) => t.id === tid)
+      return tab != null && leafIds(tab.layout).some((pid) => sleepingPanels.has(pid))
+    })
+  })()
   const openGroupPicker = () => {
     const wsId = menu?.workspaceId ?? menu?.groupId
     if (wsId == null) return
@@ -3225,6 +3204,78 @@ export function WorkspaceShell() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   )
+
+  // --- Sleep / Wake (v2.1.0 PO round 2, the Sleep action) ---------------------
+  //
+  // The panels' asleep set. The backend suspends what it can — in-process
+  // sessions are frozen at the OS level (Unix SIGSTOP on the foreground
+  // group / Windows NtSuspendProcess over the shell tree); panels whose
+  // backend cannot suspend (Storestation daemon sessions, remote panels)
+  // answer false and get the UI freeze instead: input blocked, output
+  // paused (buffered, flushed on wake), the Sleeping badge shown. Either
+  // way the panel is marked asleep HERE — one UI state for both depths.
+  // RUNTIME state, never persisted: a relaunch boots everything awake.
+  const [sleepingPanels, setSleepingPanels] = useState<Set<string>>(new Set())
+  const sleepingPanelsRef = useRef<Set<string>>(new Set())
+  // Optimistic flip: the UI state moves first (the menu must reflect the
+  // pick immediately), the backend calls follow detached. A failed call
+  // leaves the UI state as picked — Sleep is retriable through the same
+  // menu, and a dead panel's failure is invisible by definition.
+  const setPanelsSleep = useCallback((panelIds: string[], asleep: boolean) => {
+    const touched = panelIds.filter((pid) => ptyIdsRef.current.has(pid))
+    for (const pid of touched) {
+      if (asleep) sleepingPanelsRef.current.add(pid)
+      else sleepingPanelsRef.current.delete(pid)
+    }
+    setSleepingPanels(new Set(sleepingPanelsRef.current))
+    for (const pid of touched) {
+      const entry = ptyIdsRef.current.get(pid)
+      if (entry == null) continue
+      void invoke<boolean>(asleep ? 'pty_suspend' : 'pty_resume', { id: entry.id }).catch(
+        () => {},
+      )
+    }
+  }, [])
+  /// Sleep/Wake for ONE tab's panels (the tab menus).
+  const sleepTabFromMenu = (workspaceId: string, tabId: string, asleep: boolean) => {
+    setMenu(null)
+    const ws = stateRef.current.workspaces.find((w) => w.id === workspaceId)
+    const tab = ws?.tabs?.find((t) => t.id === tabId)
+    if (tab == null) return
+    setPanelsSleep(leafIds(tab.layout), asleep)
+  }
+  /// Sleep/Wake for the batch tab selection (the batch tab menu).
+  const sleepTabsFromMenu = (workspaceId: string, tabIds: string[], asleep: boolean) => {
+    setMenu(null)
+    const ws = stateRef.current.workspaces.find((w) => w.id === workspaceId)
+    if (ws == null) return
+    setPanelsSleep(
+      tabIds.flatMap((tid) => {
+        const tab = ws.tabs?.find((t) => t.id === tid)
+        return tab == null ? [] : leafIds(tab.layout)
+      }),
+      asleep,
+    )
+  }
+  /// Sleep/Wake for ONE workspace (the single workspace menu).
+  const sleepWorkspaceFromMenu = (workspaceId: string, asleep: boolean) => {
+    setMenu(null)
+    setPanelsSleep(panelIdsOf(stateRef.current, workspaceId), asleep)
+  }
+  /// Sleep/Wake for the multi-selection (the batch menu): the selected
+  /// WORKSPACES' panels — groups contribute nothing (sleeping is a
+  /// workspace concept, the batch close's own rule).
+  const sleepBatchFromMenu = (ids: string[], asleep: boolean) => {
+    setMenu(null)
+    setPanelsSleep(
+      ids.flatMap((id) =>
+        stateRef.current.workspaces.some((w) => w.id === id)
+          ? panelIdsOf(stateRef.current, id)
+          : [],
+      ),
+      asleep,
+    )
+  }
 
   // A close waiting on the user's confirmation (null = none pending).
   // Rendered by CloseConfirmDialog.
@@ -5346,6 +5397,9 @@ export function WorkspaceShell() {
                             isActive && activePanelOf(state, ws.id) === panelId,
                           )
                         }
+                        // Sleep (v2.1.0 PO round 2): the shell's asleep set
+                        // is the one source of the frozen-panel state.
+                        isPanelAsleep={(panelId) => sleepingPanels.has(panelId)}
                       />
                     </div>
                   ))}
@@ -5851,6 +5905,15 @@ export function WorkspaceShell() {
               const tab = ws?.tabs?.[index]
               const pinned = tab?.pinned === true
               const only = (ws?.tabs ?? []).length <= 1
+              // The Sleep entry's depth (v2.1.0 PO round 2): ANY of the
+              // tab's panels asleep flips the entry to Wake.
+              const tabAsleep =
+                tab != null &&
+                leafIds(tab.layout).some((pid) => sleepingPanels.has(pid))
+              // Locals for the Sleep handler (the outer guard already
+              // narrowed these; closures need plain non-null values).
+              const menuWsId = menuRender.workspaceId ?? ''
+              const menuTabId = menuRender.tabId ?? ''
               // Separate (#121): meaningful only while the tab HOLDS a split.
               const separable = tab != null && leafIds(tab.layout).length > 1
               return (
@@ -5943,6 +6006,25 @@ export function WorkspaceShell() {
                   </button>
                   <div className="menu-separator" />
                   <button
+                    className="menu-item"
+                    role="menuitem"
+                    // Sleep (v2.1.0 PO round 2): the tab's panels freeze
+                    // (in-process at the OS level; daemon/remote via the UI
+                    // freeze) until the same entry — "Wake tab" — resumes
+                    // them. Flips by ANY of the tab's panels being asleep.
+                    title={
+                      tabAsleep
+                        ? 'Resumes every terminal of this tab'
+                        : 'Freezes every terminal of this tab until woken'
+                    }
+                    onClick={() =>
+                      sleepTabFromMenu(menuWsId, menuTabId, !tabAsleep)
+                    }
+                  >
+                    <IconMoonStars />
+                    {tabAsleep ? 'Wake tab' : 'Sleep tab'}
+                  </button>
+                  <button
                     className="menu-item danger"
                     role="menuitem"
                     disabled={only}
@@ -5957,12 +6039,35 @@ export function WorkspaceShell() {
             })()}
           {/* Batch TAB menu (#106): opened from a tab that belongs to a
               multi-selection. The single-node actions above hide (the
-              !showTabBatch guard) — these two act on the WHOLE selection:
-              Close selected resolves through the shared confirmation, Move
-              to workspace swaps the menu for the workspace picker IN
-              PLACE. Rename stays single-node by design (the #53 rule). */}
+              !showTabBatch guard) — these act on the WHOLE selection: Sleep
+              selected (v2.1.0 PO round 2: the Sleep action joined the tab
+              batch, Sleep ↔ Wake by the selection's state), Close selected
+              resolves through the shared confirmation, Move to workspace
+              swaps the menu for the workspace picker IN PLACE. Rename stays
+              single-node by design (the #53 rule). */}
           {showTabBatch && menuRender.workspaceId != null && (
             <>
+              <button
+                className="menu-item"
+                role="menuitem"
+                title={
+                  tabBatchAsleep
+                    ? 'Resumes every terminal of the selected tabs'
+                    : 'Freezes every terminal of the selected tabs until woken'
+                }
+                onClick={() => {
+                  const wsId = menu?.workspaceId
+                  if (wsId == null) return
+                  sleepTabsFromMenu(
+                    wsId,
+                    menuTabBatchIds ?? [],
+                    !tabBatchAsleep,
+                  )
+                }}
+              >
+                <IconMoonStars />
+                {tabBatchAsleep ? 'Wake selected' : 'Sleep selected'}
+              </button>
               <button
                 className="menu-item danger"
                 role="menuitem"
@@ -5986,13 +6091,23 @@ export function WorkspaceShell() {
           )}
           {/* Batch selection menu (#53): opened from a row that belongs to a
               multi-selection. One set of actions for EVERY selected node —
-              Move to group…, Pin all/Unpin all, Close all, Delete all (the
-              destructive ones resolve to the shared confirmation). Rename is
-              hidden here by design: it is a single-node action only. */}
+              Move to group…, Pin all/Unpin all, Sleep all (v2.1.0 PO round 2:
+              the Sleep action REPLACED Close all here — the menu's bulk
+              freeze, one entry, Sleep ↔ Wake by the selection's state),
+              Delete all (the destructive one resolves to the shared
+              confirmation). Rename is hidden here by design: it is a
+              single-node action only. */}
           {menuBatchIds != null &&
             (() => {
               const anyUnpinned = menuBatchIds.some(
                 (id) => !isNodePinned(state, id),
+              )
+              // The Sleep entry's depth: ANY selected workspace's panel
+              // asleep flips the whole entry to Wake (one clear toggle).
+              const batchAsleep = menuBatchIds.some((id) =>
+                state.workspaces.some((w) => w.id === id)
+                  ? panelIdsOf(state, id).some((pid) => sleepingPanels.has(pid))
+                  : false,
               )
               return (
                 <>
@@ -6023,10 +6138,15 @@ export function WorkspaceShell() {
                   <button
                     className="menu-item"
                     role="menuitem"
-                    onClick={batchCloseFromMenu}
+                    title={
+                      batchAsleep
+                        ? 'Resumes every terminal of the selected workspaces'
+                        : 'Freezes every terminal of the selected workspaces until woken'
+                    }
+                    onClick={() => sleepBatchFromMenu(menuBatchIds, !batchAsleep)}
                   >
-                    <IconX />
-                    Close all
+                    <IconMoonStars />
+                    {batchAsleep ? 'Wake all' : 'Sleep all'}
                   </button>
                   <button
                     className="menu-item danger"
@@ -6049,6 +6169,14 @@ export function WorkspaceShell() {
               (w) => w.id === menuRender.workspaceId,
             )
             const pinned = menuTarget?.pinned === true
+            // The Sleep entry's depth (v2.1.0 PO round 2): ANY of the
+            // workspace's panels asleep flips the entry to Wake.
+            const wsAsleep = panelIdsOf(state, menuRender.workspaceId).some(
+              (pid) => sleepingPanels.has(pid),
+            )
+            // Local for the Sleep handler (the guard already narrowed the
+            // id; the closure needs a plain value).
+            const menuWsId = menuRender.workspaceId ?? ''
             return (
               <>
                 <div className="menu-separator" />
@@ -6095,6 +6223,24 @@ export function WorkspaceShell() {
                 >
                   <IconFolder />
                   Move to group…
+                </button>
+                <div className="menu-separator" />
+                <button
+                  className="menu-item"
+                  role="menuitem"
+                  // Sleep (v2.1.0 PO round 2): the workspace's whole terminal
+                  // set freezes (in-process panels at the OS level, daemon
+                  // and remote panels via the UI freeze) until the same
+                  // entry — now "Wake workspace" — resumes them.
+                  title={
+                    wsAsleep
+                      ? 'Resumes every terminal of this workspace'
+                      : 'Freezes every terminal of this workspace until woken'
+                  }
+                  onClick={() => sleepWorkspaceFromMenu(menuWsId, !wsAsleep)}
+                >
+                  <IconMoonStars />
+                  {wsAsleep ? 'Wake workspace' : 'Sleep workspace'}
                 </button>
                 <div className="menu-separator" />
                 <button

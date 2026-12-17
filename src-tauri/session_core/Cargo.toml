@@ -11,6 +11,11 @@ portable-pty = "0.8"
 # groundwork); the app's daemon-client driver mints them here.
 uuid = { version = "1", features = ["v4"] }
 
+# The Sleep action (v2.1.0 PO round 2): SIGSTOP/SIGCONT to a panel's
+# foreground process group on Unix — the same group tcgetpgrp reports.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # #88 (v1.7.0 phase 6, Windows): the kill-on-close Job object — owned shells
 # die with their owner process even on a hard kill. Versions match the app
 # crate's tree so the windows-sys types unify.

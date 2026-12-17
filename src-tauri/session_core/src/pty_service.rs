@@ -144,6 +144,11 @@ struct PtyEntry {
     // labels then show (the tab's STARTING directory per the accepted PO
     // decision; live cwd on Windows is a separate future task).
     spawn_cwd: PathBuf,
+    // The panel's process-level SLEEP state (v2.1.0 PO round 2, the Sleep
+    // action): true between a successful `suspend` and its `resume`. Tracks
+    // the OS suspension so resume targets exactly the group/tree that was
+    // stopped, and a double suspend stays one operation.
+    suspended: bool,
 }
 
 // portable-pty's `MasterPty` trait (0.8.x) doesn't carry a `Send` bound, so
@@ -206,6 +211,89 @@ fn fg_group_leader(entry: &PtyEntry) -> Option<i32> {
         windows_image_basename(pid).map(|s| s.to_ascii_lowercase())
     })
     .map(|p| p as i32)
+}
+
+// --- Panel sleep (v2.1.0 PO round 2, the Sleep action) ----------------------
+//
+// One OS-level freeze per platform behind one helper. Unix signals the
+// terminal's foreground PROCESS GROUP (the group tcgetpgrp reports — the
+// running agent plus everything it spawned, exactly the set that owns the
+// terminal); Windows walks the shell's descendant tree and suspends every
+// process in it with NtSuspendProcess (ConPTY exposes no process groups).
+// Both return false — the caller's soft-sleep fallback signal — when the OS
+// refuses, so a panel can never LOOK asleep while its processes run.
+
+/// Suspend/resume one panel's processes. `fg_group` is the Unix foreground
+/// process group (None = fall back to the shell's own group — the shell is a
+/// session leader on its own PTY, so its pid IS its pgid); `child_pid` is
+/// the Windows tree root (the shell itself).
+#[cfg(unix)]
+fn sleep_target(child_pid: u32, fg_group: Option<i32>, resume: bool) -> bool {
+    let pgid = fg_group.unwrap_or(child_pid as i32);
+    let sig = if resume { libc::SIGCONT } else { libc::SIGSTOP };
+    // A negative pid targets the whole process group. SIGSTOP/SIGCONT cannot
+    // be caught or ignored — the freeze is unconditional and the wake exact.
+    unsafe { libc::kill(-pgid, sig) == 0 }
+}
+
+#[cfg(windows)]
+fn sleep_target(child_pid: u32, _fg_group: Option<i32>, resume: bool) -> bool {
+    use std::collections::HashMap;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SUSPEND_RESUME};
+
+    // windows-sys does not declare the process suspend/resume Nt* calls —
+    // link ntdll's stable exports directly (documented since Windows XP,
+    // the API Process Explorer / VS Code's process trees use).
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtSuspendProcess(handle: HANDLE) -> i32;
+        fn NtResumeProcess(handle: HANDLE) -> i32;
+    }
+
+    // The shell's whole descendant tree from the Toolhelp32 snapshot (the
+    // ports-tooltip's walk): the shell plus every process it spawned, one
+    // level of pid→parent edges at a time. A process that died mid-walk is
+    // simply absent from the map — the loop skips it.
+    let mut targets = vec![child_pid];
+    if let Some(parent_of) = windows_parent_map() {
+        let mut children_of: HashMap<u32, Vec<u32>> = HashMap::new();
+        for (&pid, &parent) in parent_of.iter() {
+            children_of.entry(parent).or_default().push(pid);
+        }
+        let mut queue = vec![child_pid];
+        let mut seen: std::collections::HashSet<u32> = std::collections::HashSet::new();
+        seen.insert(child_pid);
+        while let Some(pid) = queue.pop() {
+            if let Some(kids) = children_of.get(&pid) {
+                for &kid in kids {
+                    if seen.insert(kid) {
+                        targets.push(kid);
+                        queue.push(kid);
+                    }
+                }
+            }
+        }
+    }
+
+    // PROCESS_SUSPEND_RESUME is the least access the Nt* calls need; the
+    // tree walk races exits by nature, so an unopenable pid is skipped, not
+    // an error — but the ROOT must suspend, else the panel is not asleep.
+    let mut root_suspended = false;
+    for (i, &pid) in targets.iter().enumerate() {
+        unsafe {
+            let handle = OpenProcess(PROCESS_SUSPEND_RESUME, 0, pid);
+            if handle.is_null() {
+                continue;
+            }
+            let ok = if resume { NtResumeProcess(handle) } else { NtSuspendProcess(handle) } == 0;
+            CloseHandle(handle);
+            if i == 0 {
+                root_suspended = ok;
+            }
+        }
+    }
+    root_suspended
 }
 
 /// The shell's "foreground program" from a pid→parent map: its DIRECT child
@@ -1040,6 +1128,7 @@ impl PtyService {
                 child,
                 exit_code: None,
                 spawn_cwd,
+                suspended: false,
             },
         );
 
@@ -1114,6 +1203,61 @@ impl PtyService {
     /// never reported one.
     pub fn child_pid(&self, handle: &PtyHandle) -> Option<u32> {
         self.entries.get(&handle.id)?.child.process_id()
+    }
+
+    /// SLEEP (v2.1.0 PO round 2, the Sleep action): freeze the panel's
+    /// processes at the OS level. `Ok(true)` = the processes are suspended
+    /// (Unix: SIGSTOP to the terminal's FOREGROUND process group — the same
+    /// group tcgetpgrp reports, so the running agent and everything it
+    /// spawned stops; Windows: NtSuspendProcess over the shell's whole
+    /// descendant tree). `Ok(false)` = this platform/handle refused (unknown
+    /// handle, an unreadable group, an unopenable process) — the caller
+    /// falls back to its UI-level freeze. Idempotent: suspending an already
+    /// suspended panel is a success without an OS call.
+    pub fn suspend(&mut self, handle: &PtyHandle) -> io::Result<bool> {
+        let Some(entry) = self.entries.get_mut(&handle.id) else {
+            return Ok(false)
+        };
+        if entry.suspended {
+            return Ok(true);
+        }
+        let child_pid = match entry.child.process_id() {
+            Some(pid) => pid,
+            // An exited child cannot be slept — report the refusal.
+            None => return Ok(false),
+        };
+        let done = sleep_target(child_pid, fg_group_leader(entry), false);
+        // Only a reported success flips the state, so resume never targets a
+        // group/tree that was never stopped.
+        if done {
+            entry.suspended = true;
+        }
+        Ok(done)
+    }
+
+    /// WAKE: the exact inverse of [`PtyService::suspend`] (Unix SIGCONT to
+    /// the recorded foreground group / Windows NtResumeProcess over the
+    /// recorded tree). Resuming a never-suspended panel is a no-op success —
+    /// the caller's UI state and the OS state then agree either way.
+    pub fn resume(&mut self, handle: &PtyHandle) -> io::Result<bool> {
+        let Some(entry) = self.entries.get_mut(&handle.id) else {
+            return Ok(false)
+        };
+        if !entry.suspended {
+            return Ok(true);
+        }
+        let Some(child_pid) = entry.child.process_id() else {
+            // The child died while asleep (SIGKILL from outside works on
+            // stopped processes): drop the stale flag, report success —
+            // there is nothing left to wake.
+            entry.suspended = false;
+            return Ok(true)
+        };
+        let done = sleep_target(child_pid, fg_group_leader(entry), true);
+        if done {
+            entry.suspended = false;
+        }
+        Ok(done)
     }
 
     /// Whether a live process (not the idle shell itself) is running on this

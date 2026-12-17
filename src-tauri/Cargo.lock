@@ -4212,6 +4212,7 @@ dependencies = [
 name = "session_core"
 version = "1.9.1"
 dependencies = [
+ "libc",
  "portable-pty",
  "tempfile",
  "uuid",

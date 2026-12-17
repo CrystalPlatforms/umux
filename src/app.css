@@ -2074,6 +2074,23 @@ body.is-dragging * {
   flex-shrink: 0;
 }
 
+/* The Sleep badge (v2.1.0 PO round 2, the Sleep action): a frozen pane SAYS
+   so — the same scrim-pill recipe the in-pane agent chip wears, seated in
+   the pane's TOP-LEFT corner (the close/zoom buttons and the agent chip own
+   the right edge), mirroring the banner's flat rectangle rule. */
+.panel-sleep {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.55);
+  color: var(--text-dim);
+  font-size: var(--text-xs);
+  pointer-events: none;
+  z-index: 5;
+}
+
 .agent-status--working {
   color: var(--text-dim);
 }
