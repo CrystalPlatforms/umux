@@ -1689,7 +1689,10 @@ body.is-dragging * {
 .panel-surfaces .surface.is-unread {
   outline: 2px dashed var(--accent);
   outline-offset: -2px;
-  box-shadow: inset 0 0 18px rgba(106, 160, 255, 0.12);
+  /* The glow rides the token too (PO round, v2.1.0): a picked accent
+     recolors it with everything else — no hardcoded blue may outlive a
+     red/green accent. */
+  box-shadow: inset 0 0 18px var(--accent-soft);
 }
 
 .panel-surfaces .surface > :first-child {

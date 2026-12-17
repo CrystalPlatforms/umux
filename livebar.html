@@ -61,9 +61,12 @@
         transform: scale(0.97);
       }
       /* The unread underline (the whole-row rule): while the agent waits and
-         nobody has viewed it. The accent matches the app's (#6aa0ff). */
+         nobody has viewed it. The accent follows the app's pick — every rows
+         push carries the setting and the glue paints --accent on the root
+         (livebarEntry.ts); the #6aa0ff fallback is the default blue for the
+         static pre-payload moment and the 'default' setting. */
       .livebar-row.is-unread {
-        border-bottom-color: #6aa0ff;
+        border-bottom-color: var(--accent, #6aa0ff);
       }
       .livebar-cell {
         white-space: nowrap;
@@ -77,7 +80,7 @@
         font-weight: 600;
       }
       .livebar-row.is-unread .livebar-cell--agent-status {
-        color: #6aa0ff;
+        color: var(--accent, #6aa0ff);
       }
       .livebar-cell--workspace {
         color: #e6e9ef;

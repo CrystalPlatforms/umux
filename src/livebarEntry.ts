@@ -23,6 +23,11 @@ import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { LivebarPanel, type RenderedLivebarRow } from './livebar'
 import type { LivebarRowData } from './livebarSegments'
+// The global accent rides every rows push (v2.1.0 PO round, #166): the
+// page's inline styles read var(--accent, #6aa0ff), so the panel follows
+// the picked accent with no restart. 'default' (and junk) removes the
+// override — applyAccentVars' contract, the stylesheet fallback stands.
+import { applyAccentVars } from './accent'
 
 const listEl = document.getElementById('livebar-rows') as HTMLElement
 
@@ -83,8 +88,13 @@ function renderRows(rows: RenderedLivebarRow[]): void {
 // crashes the panel).
 function applyPayload(payload: unknown): void {
   if (typeof payload !== 'object' || payload == null) return
-  const p = payload as { rows?: unknown; segments?: unknown }
+  const p = payload as { rows?: unknown; segments?: unknown; accent?: unknown }
   if (!Array.isArray(p.rows) || !Array.isArray(p.segments)) return
+  // The accent first (independent of the rows' shape): a strict hex paints,
+  // 'default' and junk clear back to the page's fallback blue.
+  if (typeof p.accent === 'string') {
+    applyAccentVars(document.documentElement.style, p.accent)
+  }
   const rows: LivebarRowData[] = []
   for (const raw of p.rows) {
     if (typeof raw !== 'object' || raw == null) continue

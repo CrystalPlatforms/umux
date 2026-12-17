@@ -3749,6 +3749,10 @@ export function WorkspaceShell() {
     void emit('livebar_rows', {
       rows,
       segments: settingsRef.current.livebar.segments,
+      // The global accent rides every push (v2.1.0 PO round, #166): the
+      // livebar page paints --accent from it, so a picked accent recolors
+      // the panel too — no hardcoded blue outlives a red/green accent.
+      accent: settingsRef.current.accent,
     })
   }, [])
   useEffect(() => {
@@ -3756,7 +3760,7 @@ export function WorkspaceShell() {
     pushLivebarRows()
     const timer = window.setInterval(pushLivebarRows, 2000)
     return () => window.clearInterval(timer)
-  }, [settings.livebar.enabled, settings.livebar.segments, agentsView, pushLivebarRows])
+  }, [settings.livebar.enabled, settings.livebar.segments, settings.accent, agentsView, pushLivebarRows])
 
   // The tray menu / livebar row click (B2's `livebar_menu_click`): an agent
   // item OPENS the main window first (show + focus — the window may be
