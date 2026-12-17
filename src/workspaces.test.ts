@@ -75,6 +75,8 @@ import {
   defaultGenId,
   panelOriginOf,
   panelLocationOf,
+  panelJumpActions,
+  applyJumpActions,
 } from './workspaces'
 import { leafIds, type LayoutNode } from './PaneLayout'
 
@@ -2835,5 +2837,179 @@ describe('separateTab (#121)', () => {
     expect(separateTab(s, 'ws-a', 't-ghost', seq('x'))).toBe(s)
     // t-2 is a single-leaf tab — nothing to separate.
     expect(separateTab(s, 'ws-a', 't-2', seq('x'))).toBe(s)
+  })
+})
+
+// --- Jump-to-panel navigation (#57, v2.0.0 / plan F2) ------------------------
+//
+// The shared "land on this panel" routine the unread shortcut, the Agents
+// View rows and the Livebar all reuse. Behavior pinned (the issue, not the
+// implementation): the ordered action list reaches the panel through the
+// SAME pure ops the UI's own gestures use (toggleCollapse / openWorkspace /
+// switchTab / focusPanel), so a jump can never land anywhere a click could
+// not. An already-active panel is a NO-OP jump (empty list); an unknown
+// panel yields null (nothing to navigate to).
+describe('panelJumpActions / applyJumpActions', () => {
+  function single(): WorkspaceState {
+    const ids = ['ws-1', 'tab-1', 'p-1']
+    let i = 0
+    return createWorkspace(emptyState, 'proj', () => ids[i++])
+  }
+
+  it('yields null for an unknown panel id (nothing to navigate to)', () => {
+    expect(panelJumpActions(single(), 'p-ghost')).toBeNull()
+  })
+
+  it('yields an EMPTY list for the already-active panel (a no-op jump)', () => {
+    const state = single()
+    expect(panelJumpActions(state, 'p-1')).toEqual([])
+    // Folding an empty list is the identity.
+    expect(applyJumpActions(state, [])).toBe(state)
+  })
+
+  it('only focuses the panel in the active tab of the active workspace', () => {
+    let state = single()
+    state = splitPanel(state, 'ws-1', 'horizontal', seq('s-1', 'p-2'))
+    // The split focuses its NEW panel (p-2) — jumping there is a no-op…
+    expect(panelJumpActions(state, 'p-2')).toEqual([])
+    // …and jumping to the sibling is one focus step.
+    const actions = panelJumpActions(state, 'p-1')
+    expect(actions).toEqual([
+      { kind: 'focus-panel', workspaceId: 'ws-1', panelId: 'p-1' },
+    ])
+    const next = applyJumpActions(state, actions!)
+    expect(activePanelOf(next, 'ws-1')).toBe('p-1')
+    // And the second jump is already a no-op.
+    expect(panelJumpActions(next, 'p-1')).toEqual([])
+  })
+
+  it('activates the tab, then focuses the panel, inside the active workspace', () => {
+    let state = single()
+    state = addTab(state, 'ws-1', seq('tab-2', 'p-t2'))
+    // addTab made tab-2 active; the target sits in tab-1.
+    const actions = panelJumpActions(state, 'p-1')
+    expect(actions).toEqual([
+      { kind: 'activate-tab', workspaceId: 'ws-1', tabId: 'tab-1' },
+      { kind: 'focus-panel', workspaceId: 'ws-1', panelId: 'p-1' },
+    ])
+    const next = applyJumpActions(state, actions!)
+    expect(activeTabOf(next, 'ws-1')?.id).toBe('tab-1')
+    expect(activePanelOf(next, 'ws-1')).toBe('p-1')
+  })
+
+  it('opens (and activates) an open-but-inactive workspace on the way', () => {
+    let state = single()
+    state = createWorkspace(state, 'other', seq('ws-2', 'tab-w2', 'p-w2'))
+    // ws-2 is now active and open; jump back to p-1 in ws-1.
+    const actions = panelJumpActions(state, 'p-1')
+    expect(actions).toEqual([
+      { kind: 'open-workspace', workspaceId: 'ws-1' },
+      { kind: 'focus-panel', workspaceId: 'ws-1', panelId: 'p-1' },
+    ])
+    const next = applyJumpActions(state, actions!)
+    expect(next.activeId).toBe('ws-1')
+    expect(activePanelOf(next, 'ws-1')).toBe('p-1')
+  })
+
+  it('reopens a CLOSED workspace on the way (the shell is mounted again)', () => {
+    let state = single()
+    state = createWorkspace(state, 'other', seq('ws-2', 'tab-w2', 'p-w2'))
+    state = closeWorkspace(state, 'ws-1')
+    // ws-1 is closed now (definition stays, shell gone); the jump must open it.
+    const actions = panelJumpActions(state, 'p-1')
+    expect(actions).toEqual([
+      { kind: 'open-workspace', workspaceId: 'ws-1' },
+      { kind: 'focus-panel', workspaceId: 'ws-1', panelId: 'p-1' },
+    ])
+    const next = applyJumpActions(state, actions!)
+    expect(next.openIds).toContain('ws-1')
+    expect(next.activeId).toBe('ws-1')
+    expect(activePanelOf(next, 'ws-1')).toBe('p-1')
+  })
+
+  it('expands a collapsed ancestor group (outermost first)', () => {
+    let state = single()
+    state = createGroup(state, 'g', () => 'g-1')
+    state = moveNode(state, 'ws-1', { parentId: 'g-1' })
+    state = toggleCollapse(state, 'g-1')
+    const actions = panelJumpActions(state, 'p-1')
+    expect(actions).toEqual([{ kind: 'expand-group', groupId: 'g-1' }])
+    const next = applyJumpActions(state, actions!)
+    expect(next.groups.find((g) => g.id === 'g-1')?.collapsed).toBeUndefined()
+  })
+
+  it('expands NESTED collapsed groups outermost first (#51)', () => {
+    let state = single()
+    state = createGroup(state, 'outer', () => 'g-outer')
+    state = createGroup(state, 'inner', () => 'g-inner')
+    state = moveNode(state, 'g-inner', { parentId: 'g-outer' })
+    state = moveNode(state, 'ws-1', { parentId: 'g-inner' })
+    state = toggleCollapse(state, 'g-outer')
+    state = toggleCollapse(state, 'g-inner')
+    const actions = panelJumpActions(state, 'p-1')
+    expect(actions).toEqual([
+      { kind: 'expand-group', groupId: 'g-outer' },
+      { kind: 'expand-group', groupId: 'g-inner' },
+    ])
+  })
+
+  it('never re-expands an already-expanded ancestor', () => {
+    let state = single()
+    state = createGroup(state, 'g', () => 'g-1')
+    state = moveNode(state, 'ws-1', { parentId: 'g-1' })
+    // The group is NOT collapsed — the jump needs no expand step.
+    expect(panelJumpActions(state, 'p-1')).toEqual([])
+  })
+
+  it('the worst case folds to exactly what the click path would do', () => {
+    // Closed workspace, nested collapsed groups, wrong tab, wrong panel.
+    let state = single()
+    state = addTab(state, 'ws-1', seq('tab-2', 'p-t2'))
+    state = splitPanel(state, 'ws-1', 'horizontal', seq('s-2', 'p-t2b'))
+    state = createGroup(state, 'outer', () => 'g-outer')
+    state = createGroup(state, 'inner', () => 'g-inner')
+    state = moveNode(state, 'g-inner', { parentId: 'g-outer' })
+    state = moveNode(state, 'ws-1', { parentId: 'g-inner' })
+    state = toggleCollapse(state, 'g-outer')
+    state = toggleCollapse(state, 'g-inner')
+    state = createWorkspace(state, 'other', seq('ws-2', 'tab-w2', 'p-w2'))
+    state = closeWorkspace(state, 'ws-1')
+
+    const actions = panelJumpActions(state, 'p-1')!
+    expect(actions).toEqual([
+      { kind: 'expand-group', groupId: 'g-outer' },
+      { kind: 'expand-group', groupId: 'g-inner' },
+      { kind: 'open-workspace', workspaceId: 'ws-1' },
+      { kind: 'activate-tab', workspaceId: 'ws-1', tabId: 'tab-1' },
+      { kind: 'focus-panel', workspaceId: 'ws-1', panelId: 'p-1' },
+    ])
+
+    const folded = applyJumpActions(state, actions)
+    // The jump lands: groups expanded, workspace open + active, tab active,
+    // panel focused.
+    expect(folded.groups.find((g) => g.id === 'g-outer')?.collapsed).toBeUndefined()
+    expect(folded.groups.find((g) => g.id === 'g-inner')?.collapsed).toBeUndefined()
+    expect(folded.openIds).toContain('ws-1')
+    expect(folded.activeId).toBe('ws-1')
+    expect(activeTabOf(folded, 'ws-1')?.id).toBe('tab-1')
+    expect(activePanelOf(folded, 'ws-1')).toBe('p-1')
+
+    // Equivalence with the UI's own gestures — the manual composition of the
+    // exact same ops a click sequence would fire.
+    const manual = focusPanel(
+      switchTab(
+        openWorkspace(
+          toggleCollapse(toggleCollapse(state, 'g-outer'), 'g-inner'),
+          'ws-1',
+        ),
+        'ws-1',
+        'tab-1',
+      ),
+      'ws-1',
+      'p-1',
+    )
+    expect(folded).toEqual(manual)
+    // A second jump on the landed state is a no-op.
+    expect(panelJumpActions(folded, 'p-1')).toEqual([])
   })
 })

@@ -14,6 +14,10 @@ export default defineConfig({
       input: {
         main: fileURLToPath(new URL('./index.html', import.meta.url)),
         banner: fileURLToPath(new URL('./banner.html', import.meta.url)),
+        // Livebar panel (v2.0.0, #181–#183): the third dependency-free
+        // entry — the frameless panel window the tray opens (the banner
+        // page's pattern; livebar.rs points the window at this file).
+        livebar: fileURLToPath(new URL('./livebar.html', import.meta.url)),
       },
     },
   },

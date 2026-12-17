@@ -28,7 +28,10 @@ tauri-plugin-clipboard-manager = "2"
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
-tauri = { version = "2.11.3", features = [] }
+# v2.0.0 (#147): the tray/menu-bar icon (mac menu bar / Windows tray / GNOME
+# AppIndicator) — the Livebar's system-bar presence. Linux renders the tray
+# through the AppIndicator; no tray plugin beyond this built-in feature.
+tauri = { version = "2.11.3", features = ["tray-icon"] }
 tauri-plugin-log = "2"
 portable-pty = "0.8"
 store_core = { path = "store_core" }
@@ -82,6 +85,12 @@ windows-sys = { version = "0.61", features = [
 # COM interface types unify.
 webview2-com = "0.38"
 windows = { version = "0.61", features = ["Win32_System_Com"] }
+
+# #147 (v2.0.0): promote the tray icon out of the taskbar's hidden-icons
+# chevron — flip IsPromoted=1 on the NotifyIconSettings key explorer keeps
+# for THIS exe, at every tray creation. Already in the tree transitively;
+# this makes it directly usable on Windows.
+winreg = "0.55"
 
 # The user's real login shell via getpwuid (macOS report 2026-09-07): a
 # GUI-launched app has no $SHELL in its environment, so the /bin/sh fallback

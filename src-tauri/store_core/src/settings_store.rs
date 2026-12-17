@@ -19,6 +19,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::workspace_store::ConfigStatus;
 
@@ -26,6 +27,141 @@ use crate::workspace_store::ConfigStatus;
 /// written file loads them enabled, matching `Settings::default()`).
 fn default_true() -> bool {
     true
+}
+
+/// v2.0.0 (#146): the Agents View placements the enum whitelist accepts. The
+/// setting is a plain string on the wire (camelCase `agentsViewPlacement`);
+/// anything outside this list coerces back to `"off"` — a hand-edited or
+/// forward-written file must never put junk on the UI's match arms.
+pub const AGENTS_VIEW_PLACEMENTS: [&str; 3] = ["off", "docked", "separate"];
+
+/// v2.0.0 (plan decision 5): the Livebar's 9-segment pool — the config's
+/// `segments` list filters to these names, order preserved, deduped.
+pub const LIVEBAR_SEGMENTS: [&str; 9] = [
+    "agent-status",
+    "workspace",
+    "folder",
+    "tab",
+    "agent-type",
+    "git-branch",
+    "worktree",
+    "time-running",
+    "unread",
+];
+
+/// v2.0.0 (plan decision 5): the default Livebar row — Agent Status |
+/// Workspace | Folder.
+pub const DEFAULT_LIVEBAR_SEGMENTS: [&str; 3] = ["agent-status", "workspace", "folder"];
+
+/// The `switcherLabels` defaults (#130): every tab label is renameable; these
+/// three are what a fresh install shows.
+pub const DEFAULT_SWITCHER_LABEL_LOCAL: &str = "Local";
+pub const DEFAULT_SWITCHER_LABEL_AGENTS: &str = "Agents";
+pub const DEFAULT_SWITCHER_LABEL_SSH: &str = "SSH";
+
+fn default_agents_view_placement() -> String {
+    "off".into()
+}
+
+fn default_switcher_label_local() -> String {
+    DEFAULT_SWITCHER_LABEL_LOCAL.into()
+}
+
+fn default_switcher_label_agents() -> String {
+    DEFAULT_SWITCHER_LABEL_AGENTS.into()
+}
+
+fn default_switcher_label_ssh() -> String {
+    DEFAULT_SWITCHER_LABEL_SSH.into()
+}
+
+fn default_livebar_segments() -> Vec<String> {
+    DEFAULT_LIVEBAR_SEGMENTS.iter().map(|s| (*s).into()).collect()
+}
+
+// --- shape coercion for the v2.0.0 fields (#146) -------------------------------
+//
+// The TS mirror's coerceSettings owns the same rules (src/settings.ts); both
+// sides must answer a junk payload identically, because a hand-edited
+// settings.json loads through THIS side too (the CLI's offline path) and
+// through coerceSettings (the app's boot path). Junk coerces, never fails:
+// one bad field failing the WHOLE parse would reset every setting
+// (the sidebarWidth lesson, pinned in the tests below).
+
+/// Enum whitelist: a known placement survives, everything else is `"off"`.
+fn coerce_placement_value(raw: &Value) -> String {
+    match raw.as_str() {
+        Some(s) if AGENTS_VIEW_PLACEMENTS.contains(&s) => s.into(),
+        _ => "off".into(),
+    }
+}
+
+/// A switcher label survives only as a non-blank string; anything else falls
+/// back to that label's default (per-label, so one blank field never wipes
+/// the other two).
+fn coerce_label_value(raw: &Value, default: &str) -> String {
+    match raw.as_str() {
+        Some(s) if !s.trim().is_empty() => s.into(),
+        _ => default.into(),
+    }
+}
+
+/// The Livebar segment config: a list is filtered to the known 9 with first
+/// occurrence order kept and duplicates dropped; an empty result (all junk,
+/// or an explicit `[]` — the header-less row needs at least one segment) and
+/// any non-array fall back to the default three.
+fn coerce_segments_value(raw: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Some(list) = raw.as_array() {
+        for item in list {
+            let Some(s) = item.as_str() else { continue };
+            if !LIVEBAR_SEGMENTS.contains(&s) || out.iter().any(|known| known == s) {
+                continue;
+            }
+            out.push(s.into());
+        }
+    }
+    if out.is_empty() {
+        default_livebar_segments()
+    } else {
+        out
+    }
+}
+
+fn deserialize_placement<'de, D>(d: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(coerce_placement_value(&Value::deserialize(d)?))
+}
+
+fn deserialize_switcher_label(
+    raw: Value,
+    default: &str,
+) -> String {
+    coerce_label_value(&raw, default)
+}
+
+macro_rules! label_deserializer {
+    ($name:ident, $default:expr) => {
+        fn $name<'de, D>(d: D) -> Result<String, D::Error>
+        where
+            D: serde::Deserializer<'de>,
+        {
+            Ok(deserialize_switcher_label(Value::deserialize(d)?, $default))
+        }
+    };
+}
+
+label_deserializer!(deserialize_label_local, DEFAULT_SWITCHER_LABEL_LOCAL);
+label_deserializer!(deserialize_label_agents, DEFAULT_SWITCHER_LABEL_AGENTS);
+label_deserializer!(deserialize_label_ssh, DEFAULT_SWITCHER_LABEL_SSH);
+
+fn deserialize_livebar_segments<'de, D>(d: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(coerce_segments_value(&Value::deserialize(d)?))
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq, Debug, Clone)]
@@ -88,6 +224,90 @@ pub struct Settings {
     /// per the additive-fields rule.
     #[serde(default)]
     pub storestation: StorestationSettings,
+    /// v2.0.0 (#146): the Agents View placement (#135) — `"off"` (default,
+    /// the sidebar renders exactly as before) / `"docked"` (a split at the
+    /// bottom of the Local view) / `"separate"` (a full switcher tab). Junk
+    /// coerces back to `"off"` (enum whitelist).
+    #[serde(
+        default = "default_agents_view_placement",
+        deserialize_with = "deserialize_placement"
+    )]
+    pub agents_view_placement: String,
+    /// v2.0.0 (#146): the docked split's persisted height in px — the
+    /// `sidebarWidth` precedent (Option<u32>: a fractional payload fails the
+    /// whole parse, so the frontend rounds dragged heights to whole px).
+    #[serde(default)]
+    pub agents_view_split_height: Option<u32>,
+    /// v2.0.0 (#146): the sidebar switcher's three renameable labels (#130).
+    #[serde(default)]
+    pub switcher_labels: SwitcherLabels,
+    /// v2.0.0 (#146): the umux Livebar block. Default ON — the recorded PO
+    /// exception to the off-by-default rule (plan decision 6). Additive: a
+    /// pre-v2.0.0 settings.json loads with the tray on and the default row.
+    #[serde(default)]
+    pub livebar: LivebarSettings,
+}
+
+/// The sidebar view switcher's labels (#130, v2.0.0): defaults "Local" /
+/// "Agents" / "SSH", each renameable in place. A blank or non-string field
+/// falls back to ITS default only — the other labels keep their saved names.
+#[derive(Serialize, Deserialize, PartialEq, Eq, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct SwitcherLabels {
+    #[serde(
+        default = "default_switcher_label_local",
+        deserialize_with = "deserialize_label_local"
+    )]
+    pub local: String,
+    #[serde(
+        default = "default_switcher_label_agents",
+        deserialize_with = "deserialize_label_agents"
+    )]
+    pub agents: String,
+    #[serde(
+        default = "default_switcher_label_ssh",
+        deserialize_with = "deserialize_label_ssh"
+    )]
+    pub ssh: String,
+}
+
+impl Default for SwitcherLabels {
+    fn default() -> Self {
+        Self {
+            local: default_switcher_label_local(),
+            agents: default_switcher_label_agents(),
+            ssh: default_switcher_label_ssh(),
+        }
+    }
+}
+
+/// The umux Livebar block (v2.0.0, #177–#184): the system-bar presence gate
+/// plus the one segment config that drives the panel, the tray menu labels
+/// and the Settings preview — one config, three surfaces (plan decision 8).
+#[derive(Serialize, Deserialize, PartialEq, Eq, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct LivebarSettings {
+    /// The tray/menu-bar icon gate. Default ON (the recorded PO exception);
+    /// OFF removes the tray icon entirely (B2's create/remove lifecycle).
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// The ordered segment config — filtered to the known 9
+    /// ([`LIVEBAR_SEGMENTS`]), order preserved, deduped; a non-array or an
+    /// empty result falls back to the default three.
+    #[serde(
+        default = "default_livebar_segments",
+        deserialize_with = "deserialize_livebar_segments"
+    )]
+    pub segments: Vec<String>,
+}
+
+impl Default for LivebarSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            segments: default_livebar_segments(),
+        }
+    }
 }
 
 /// The Storestation block of the settings (v1.7.0). Phase 7 (#89) completes
@@ -128,6 +348,10 @@ impl Default for Settings {
             default_shell: None,
             sidebar_width: None,
             storestation: StorestationSettings::default(),
+            agents_view_placement: default_agents_view_placement(),
+            agents_view_split_height: None,
+            switcher_labels: SwitcherLabels::default(),
+            livebar: LivebarSettings::default(),
         }
     }
 }
@@ -248,6 +472,14 @@ mod tests {
             default_shell: None,
             sidebar_width: Some(320),
             storestation: StorestationSettings::default(),
+            agents_view_placement: "separate".into(),
+            agents_view_split_height: Some(180),
+            switcher_labels: SwitcherLabels {
+                local: "Local".into(),
+                agents: "Agents".into(),
+                ssh: "SSH".into(),
+            },
+            livebar: LivebarSettings::default(),
         };
 
         let text = serialize_settings(&s);
@@ -309,6 +541,17 @@ mod tests {
             default_shell: Some("/bin/bash".into()),
             sidebar_width: Some(480),
             storestation: StorestationSettings::default(),
+            agents_view_placement: "docked".into(),
+            agents_view_split_height: Some(220),
+            switcher_labels: SwitcherLabels {
+                local: "Miejsce".into(),
+                agents: "Agenci".into(),
+                ssh: "SSH".into(),
+            },
+            livebar: LivebarSettings {
+                enabled: false,
+                segments: vec!["unread".into(), "folder".into()],
+            },
         };
 
         SettingsStore::new(path.clone()).save(&s).unwrap();
@@ -476,5 +719,138 @@ mod tests {
         assert!(back.storestation.daemon_enabled);
         assert!(!back.storestation.autostart_enabled);
         assert_eq!(status, ConfigStatus::Ok, "valid JSON shape — no fallback");
+    }
+
+    // --- v2.0.0 (#146): agents view / switcher labels / livebar -------------------
+
+    // AC1 (the additive rule, round-trip): a settings.json written by v1.9.1
+    // (none of the new keys) loads with placement "off", the labels at their
+    // defaults and the livebar block ON with the default row — and persists
+    // through a real file on disk (tmpdir).
+    #[test]
+    fn v1_9_1_settings_load_with_the_v2_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        // Exactly the keys v1.9.1 wrote (the block shape shipped through
+        // v1.9.1; the new v2.0.0 keys are absent).
+        std::fs::write(
+            &path,
+            r#"{"notificationsEnabled":true,"agentStatusEnabled":true,
+               "sessionRestoreEnabled":true,"portsTooltipEnabled":true,
+               "defaultLaunchMode":"gui","showTabBranch":true,
+               "showTabFolders":false,"defaultShell":null,"sidebarWidth":null,
+               "storestation":{"daemonEnabled":false,"autostartEnabled":false}}"#,
+        )
+        .unwrap();
+
+        let s = SettingsStore::new(path.clone()).load();
+
+        assert_eq!(s.agents_view_placement, "off");
+        assert_eq!(s.agents_view_split_height, None);
+        assert_eq!(s.switcher_labels, SwitcherLabels::default());
+        assert_eq!(s.livebar, LivebarSettings::default());
+        assert!(s.livebar.enabled, "the Livebar is ON by default (PO exception)");
+        assert_eq!(
+            s.livebar.segments,
+            ["agent-status", "workspace", "folder"],
+            "the default row: Agent Status | Workspace | Folder"
+        );
+
+        // And the file round-trips: a save/load cycle keeps the same defaults.
+        SettingsStore::new(path).save(&s).unwrap();
+        let back = SettingsStore::new(dir.path().join("settings.json")).load();
+        assert_eq!(back, s);
+    }
+
+    // AC2 (coercion by the shape rules): junk placement → "off"; blank labels
+    // fall back per-label; unknown/duplicate segments are filtered keeping
+    // first occurrence order; a non-array segment list takes the default three.
+    #[test]
+    fn v2_fields_coerce_junk_by_the_shape_rules() {
+        // Placement: the enum whitelist.
+        let s = parse_settings(r#"{"agentsViewPlacement":"junk"}"#);
+        assert_eq!(s.agents_view_placement, "off");
+        let s = parse_settings(r#"{"agentsViewPlacement":42}"#);
+        assert_eq!(s.agents_view_placement, "off");
+        for known in AGENTS_VIEW_PLACEMENTS {
+            let s = parse_settings(&format!(r#"{{"agentsViewPlacement":"{known}"}}"#));
+            assert_eq!(s.agents_view_placement, known);
+        }
+
+        // Labels: a blank field falls back to ITS default only.
+        let s = parse_settings(
+            r#"{"switcherLabels":{"local":"  ","agents":"Team","ssh":""}}"#,
+        );
+        assert_eq!(s.switcher_labels.local, "Local");
+        assert_eq!(s.switcher_labels.agents, "Team", "a non-blank rename survives");
+        assert_eq!(s.switcher_labels.ssh, "SSH");
+        // A non-string label, and a missing block, coerce the same way.
+        let s = parse_settings(r#"{"switcherLabels":{"agents":7}}"#);
+        assert_eq!(s.switcher_labels.agents, "Agents");
+        assert_eq!(parse_settings("{}").switcher_labels, SwitcherLabels::default());
+
+        // Segments: unknown entries filtered, duplicates dropped, first
+        // occurrence order kept.
+        let s = parse_settings(
+            r#"{"livebar":{"enabled":true,"segments":["folder","bogus","agent-status","folder","unread"]}}"#,
+        );
+        assert_eq!(
+            s.livebar.segments,
+            ["folder", "agent-status", "unread"],
+            "unknown dropped, dup dropped, order kept"
+        );
+        // Non-array → the default three.
+        let s = parse_settings(r#"{"livebar":{"segments":"agent-status"}}"#);
+        assert_eq!(s.livebar.segments, DEFAULT_LIVEBAR_SEGMENTS);
+        // Everything junk (or an explicit empty list) → the default three:
+        // the header-less row needs at least one segment.
+        let s = parse_settings(r#"{"livebar":{"segments":["nope","also-nope"]}}"#);
+        assert_eq!(s.livebar.segments, DEFAULT_LIVEBAR_SEGMENTS);
+        let s = parse_settings(r#"{"livebar":{"segments":[]}}"#);
+        assert_eq!(s.livebar.segments, DEFAULT_LIVEBAR_SEGMENTS);
+        // Junk placement inside the livebar block never trips the fallback:
+        // enabled:false survives (the gate drives B2's tray lifecycle).
+        let s = parse_settings(r#"{"livebar":{"enabled":false}}"#);
+        assert!(!s.livebar.enabled);
+        assert_eq!(s.livebar.segments, DEFAULT_LIVEBAR_SEGMENTS);
+    }
+
+    // AC4 (the wire-shape parity pattern, Rust half): Settings::default
+    // serializes EXACTLY the wire keys and values the TS defaultSettings
+    // pins — byte-for-byte on every new key.
+    #[test]
+    fn v2_defaults_serialize_with_the_camel_case_wire_shape() {
+        let text = serialize_settings(&Settings::default());
+        assert!(
+            text.contains(r#""agentsViewPlacement":"off""#),
+            "got: {text}"
+        );
+        assert!(
+            text.contains(r#""agentsViewSplitHeight":null"#),
+            "got: {text}"
+        );
+        assert!(
+            text.contains(
+                r#""switcherLabels":{"local":"Local","agents":"Agents","ssh":"SSH"}"#
+            ),
+            "got: {text}"
+        );
+        assert!(
+            text.contains(
+                r#""livebar":{"enabled":true,"segments":["agent-status","workspace","folder"]}"#
+            ),
+            "got: {text}"
+        );
+    }
+
+    // The split height is a u32 like sidebarWidth: a fractional payload
+    // fails the WHOLE parse (the same contract the frontend rounds away).
+    #[test]
+    fn agents_view_split_height_whole_numbers_round_trip_fractions_rejected() {
+        let (s, status) = parse_settings_with_status(r#"{"agentsViewSplitHeight":180}"#);
+        assert_eq!(status, ConfigStatus::Ok);
+        assert_eq!(s.agents_view_split_height, Some(180));
+        let (_, status) = parse_settings_with_status(r#"{"agentsViewSplitHeight":180.5}"#);
+        assert_eq!(status, ConfigStatus::Corrupted, "u32 must reject 180.5");
     }
 }

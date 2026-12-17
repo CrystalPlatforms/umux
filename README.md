@@ -20,6 +20,9 @@ umux watches the terminal byte stream for the completion signals emitted by AI C
 - **SSH panels** — open a panel connected to a remote machine over SSH, using your local agent and keys. Remote panels look and behave exactly like local ones. (Linux/macOS; Windows support is planned for v2.0.)
 - **Completion notifications** — when an AI CLI tool signals that a long-running task is done, umux fires a desktop notification. On **Windows** it appears as umux's own clickable banner in the bottom-right corner: it never steals focus while you work, and clicking it brings umux to the front and switches to the exact workspace and tab the notification came from. On **macOS and Linux** umux uses the native notification center. Notifications can be toggled on/off app-wide.
 - **Agent status** — each panel shows a live status indicator: **working** while an AI CLI (Claude Code, Codex, Gemini CLI, Aider…) streams or thinks, **needs-attention** the moment it waits for you (opened, finished a task, or asking a question), and idle once you exit it. Detected from OSC completion signals plus the panel's foreground process name — never from terminal content.
+- **Unread markers & jump-to-unread (v2.0.0)** — a panel that finished or waits for you while you are elsewhere carries a **ring** around it plus badges on its tab and workspace row until you actually view that panel (focusing the window alone never clears them); `Ctrl+Shift+U` jumps to the most recently signaled unread panel — press again to cycle. See [Agents View, unread markers & the sidebar switcher](#agents-view-unread-markers--the-sidebar-switcher-v200).
+- **Agents View & sidebar switcher (v2.0.0)** — see every running AI CLI agent in one list (a docked split or a separate tab, your choice), and split the sidebar into renameable **[Local][Agents][SSH]** views. See [Agents View, unread markers & the sidebar switcher](#agents-view-unread-markers--the-sidebar-switcher-v200).
+- **umux Livebar (v2.0.0)** — the umux logo in your system bar: one click lists every running agent, a row click jumps straight to it, and a drag&drop configurator shapes the rows. On by default; see [umux Livebar](#umux-livebar-v200).
 - **Settings & toggles** — turn optional features (agent status, notifications) on or off; your choices persist across restarts.
 - **Session restore** — reopening umux brings back your workspaces, panels, layout, working directories, and shells.
 - **In-app updates** — umux checks quietly on startup and via **Settings → App updates → Check for updates**. When a new release is found, one click downloads, applies, and relaunches. Updates come from GitHub Releases only and are signature-verified — a tampered or unsigned bundle is rejected.
@@ -275,6 +278,7 @@ umux is a two-process Tauri app. The **Rust backend** (`src-tauri/src/`) owns ev
 - **`ssh_manager`** — PTY-backed shells over SSH, reusing the same output-stream abstraction so local and remote panels are indistinguishable to the frontend.
 - **`notification_service`** — turns parsed OSC events into desktop notifications (debounced, mute-aware).
 - **`workspace_store`** — reads/writes workspace definitions to the per-OS config directory; a corrupted config falls back to defaults rather than crashing.
+- **`livebar`** — the system-bar side of the umux Livebar (v2.0.0): the tray/menu-bar icon (GNOME AppIndicator included), the native menu mirrored from the frontend's agent snapshot, and the frameless Livebar panel window.
 
 The **React + TypeScript frontend** (`src/`) renders the terminal and workspace UI and talks to the backend through Tauri commands and event channels.
 
@@ -586,6 +590,86 @@ umux workspaces import desk --term --json      # machine-readable result documen
 ```
 
 (`umux import desk --term` is the same command — `workspaces import` and `import` are aliases. These are the same invocations the desktop Settings' export/import buttons run.) For full backups, `umux export --term -o backup.json` and `umux import umux backup.json --term` read and write the exchange format from [Exchange format](#exchange-format) — note that import `umux` **replaces** the chosen store, unlike the merges above.
+
+---
+
+## Agents View, unread markers & the sidebar switcher (v2.0.0)
+
+### Unread markers
+
+When a panel finishes or waits for your input while you are somewhere else, umux marks it so you cannot miss it:
+
+- a **ring** around the panel itself,
+- a **badge on its tab**, and
+- a **badge on its workspace row** (a badge — the agent-status chip stays where it has always been, on workspace rows).
+
+Markers clear **only when you actually view the panel** — activating it or typing into it. Merely bringing the umux window into focus never clears anything, so "unread" always means "you have not looked yet". Markers are runtime state: a restart starts clean.
+
+### Jump-to-unread
+
+`Ctrl+Shift+U` jumps straight to the **most recently signaled unread panel** — umux expands its group if collapsed, switches to its workspace, activates its tab, and focuses the panel (clearing its marker). Press it again to cycle to the next unread panel. With nothing unread, the shortcut does nothing.
+
+### The sidebar switcher
+
+The top of the sidebar carries three views — **[Local][Agents][SSH]**:
+
+- **Local** is today's workspace view (the default on launch);
+- **Agents** appears as a switcher tab only when the Agents View placement (below) is set to a separate tab;
+- **SSH** shows a quiet placeholder — remote machines arrive in umux v2.5.0.
+
+Every label is just a default: **double-click a label (or use its context menu → Rename) to rename it in place**, and your names persist across restarts.
+
+### The Agents View
+
+The Agents View lists every running AI CLI agent — one row per agent with its status chip, its folder, and its tab name (plus the workspace name when rows span workspaces), newest signal first. Rows appear the moment an agent is detected and disappear the moment it exits. Clicking a row lands you on that exact workspace/tab/panel and clears that panel's unread badge.
+
+Its placement is a Settings choice (**Settings → Agents View**):
+
+- **off (default)** — nothing renders; the sidebar behaves exactly as before the feature existed;
+- **docked split** — the view docks to the bottom of the Local sidebar behind a drag-resizable split (its height persists across restarts);
+- **separate tab** — the view takes over the whole sidebar behind the [Agents] switcher tab.
+
+The collapsed dark **AGENTS** header shows its chevron only while agents are actually running — an empty section is just the header line, never a large empty state. The Agents View covers **local panels only** for now (SSH agents arrive with the SSH view in v2.5.0).
+
+---
+
+## umux Livebar (v2.0.0)
+
+The **umux Livebar** puts the umux logo in your system bar and turns it into a one-click roster of your running agents. It ships **on by default** — a deliberate product exception, unlike the rest of the v2.0.0 features, which start off — and **Settings → umux Livebar** switches it off or reshapes it.
+
+### Where the logo lives, and what clicking does
+
+| Platform | Where | Left click | Right click |
+|---|---|---|---|
+| macOS | menu bar (monochrome template icon) | opens the panel | opens the menu |
+| Windows | system tray | opens the panel | opens the menu |
+| Linux / GNOME | top bar (AppIndicator) | opens the native menu | opens the native menu |
+| Linux / KDE | system tray | opens the panel | opens the menu |
+
+GNOME's AppIndicator has no popover API, so there a click opens the **native menu** — one item per running agent plus a persistent **"Open Livebar"** entry that opens the panel near your cursor. Everywhere else the click opens the panel directly.
+
+### The panel
+
+The panel is a small frameless popover next to the icon/cursor — it never appears in the taskbar and closes on **Esc** or a click outside it. It lists **one row per running agent**, newest signal first, mirroring the sidebar's agent-status stream within a moment of any change. **Clicking a row jumps to that agent**: umux opens the main window first if it was closed, then lands on the exact workspace/tab/panel and clears the row's unread underline.
+
+### Rows and segments
+
+Each row is composed from a **9-segment pool** — agent status, workspace, folder, tab, agent type, git branch, worktree, time running (since the agent was detected), and unread. The default row is **Agent Status | Workspace | Folder**. Git metadata is read asynchronously with a cache — never blocking the terminal stream — and hidden when a tab's folder is not a git repo; `unread` renders as a whole-row underline while the agent needs input and you have not viewed the panel yet, dropping the moment you do.
+
+> **Known limitation:** the `worktree` segment is in the pool but currently renders blank — the backend answers with the branch label only and does not carry a worktree name yet.
+
+### Configuring it
+
+In **Settings → umux Livebar**:
+
+- the **switch** turns the Livebar off (the system-bar icon disappears within a moment; switching it on restores it);
+- the **drag&drop configurator** builds your row from the segment pool — drag to reorder, add or remove segments; at least one segment always stays;
+- the **live preview** row re-renders your row with sample data as you configure. It is the same renderer the panel and the tray menu use, so **one configuration drives all three surfaces** — the panel rows, the menu labels, and the preview.
+
+### Boundaries
+
+- The Livebar **lives with the app window**: close umux and the system-bar icon is gone — there is no daemon behind it and no umux Storestation involvement.
+- The **main window's X behavior is unchanged**: closing umux still closes it — no close-to-tray.
 
 ---
 

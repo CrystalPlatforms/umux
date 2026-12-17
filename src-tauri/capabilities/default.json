@@ -4,7 +4,8 @@
   "description": "enables the default permissions",
   "windows": [
     "main",
-    "notification-banner"
+    "notification-banner",
+    "livebar"
   ],
   "permissions": [
     "core:default",
@@ -15,6 +16,7 @@
     "core:window:allow-set-focus",
     "core:window:allow-show",
     "core:window:allow-hide",
+    "core:window:allow-start-resize-dragging",
     "updater:default",
     "process:allow-restart",
     "notification:default",

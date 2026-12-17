@@ -134,6 +134,36 @@ describe('matchShortcut', () => {
     expect(matchShortcut(ev('x', { ctrlKey: true, shiftKey: true }))).toBeNull()
   })
 
+  // --- Jump-to-unread (#57, v2.0.0 — plan decision 7): Ctrl+Shift+U --------
+
+  it('maps Ctrl+Shift+U to jump-to-unread', () => {
+    expect(matchShortcut(ev('u', { ctrlKey: true, shiftKey: true }))).toBe(
+      'jump-to-unread',
+    )
+    // Caps lock / a shifted U must not change the answer.
+    expect(matchShortcut(ev('U', { ctrlKey: true, shiftKey: true }))).toBe(
+      'jump-to-unread',
+    )
+  })
+
+  it('matches jump-to-unread by the physical key on the macOS code fallback', () => {
+    // WebKit on macOS reports ⌃⇧U as an exotic text-input character; the
+    // code decides.
+    expect(
+      matchShortcut(ev('§', { ctrlKey: true, shiftKey: true, code: 'KeyU' })),
+    ).toBe('jump-to-unread')
+  })
+
+  it('keeps jump-to-unread out of text fields and modifier combos', () => {
+    expect(
+      matchShortcut(ev('u', { ctrlKey: true, shiftKey: true, activeTag: 'INPUT' })),
+    ).toBeNull()
+    expect(
+      matchShortcut(ev('u', { ctrlKey: true, shiftKey: true, altKey: true })),
+    ).toBeNull()
+    expect(matchShortcut(ev('u', {}))).toBeNull()
+  })
+
   // --- Settings shortcut (#39 follow-up): Cmd+, opens Settings (macOS) -----
 
   it('maps Cmd+, (Meta+Comma) to open-settings', () => {

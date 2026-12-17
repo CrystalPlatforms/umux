@@ -41,6 +41,61 @@ export type Settings = {
   // daemon headless at login; the setting only REMEMBERS the choice (the
   // mechanism itself is installed/removed by the dedicated invoke).
   storestation: { daemonEnabled: boolean; autostartEnabled: boolean }
+  // #146 (v2.0.0): the Agents View placement (#135) — "off" (default: the
+  // sidebar renders exactly as before) / "docked" (a split at the bottom of
+  // the Local view) / "separate" (a full switcher tab). Junk coerces to
+  // "off" (enum whitelist, mirrored by the Rust settings_store).
+  agentsViewPlacement: 'off' | 'docked' | 'separate'
+  // #146: the docked split's persisted height in px — the sidebarWidth
+  // precedent (null = the CSS default; the shell clamps at render time; the
+  // Rust side stores u32, so this must be a whole number before saving).
+  agentsViewSplitHeight: number | null
+  // #146: the sidebar view switcher's three renameable labels (#130).
+  // Defaults "Local"/"Agents"/"SSH"; a blank field falls back to ITS default
+  // only (per-label).
+  switcherLabels: { local: string; agents: string; ssh: string }
+  // #146: the umux Livebar block. enabled = the tray/menu-bar icon gate,
+  // default ON — the recorded PO exception to off-by-default. segments = the
+  // ordered segment config: one list drives the panel rows, the tray menu
+  // labels and the Settings preview (plan decision 8).
+  livebar: { enabled: boolean; segments: string[] }
+}
+
+// The Livebar's 9-segment pool (plan decision 5) — the same names the Rust
+// settings_store carries; the segment config filters to these, order
+// preserved, deduped.
+export const LIVEBAR_SEGMENTS: ReadonlyArray<string> = [
+  'agent-status',
+  'workspace',
+  'folder',
+  'tab',
+  'agent-type',
+  'git-branch',
+  'worktree',
+  'time-running',
+  'unread',
+]
+
+// The default row: Agent Status | Workspace | Folder.
+const DEFAULT_LIVEBAR_SEGMENTS = ['agent-status', 'workspace', 'folder']
+
+// The switcher labels' defaults (#130).
+const DEFAULT_SWITCHER_LABELS = { local: 'Local', agents: 'Agents', ssh: 'SSH' }
+
+/// The Livebar segment coercion shared by coerceSettings (load) — a list is
+/// filtered to the known 9 with first-occurrence order kept and duplicates
+/// dropped; an empty result (all junk, or `[]` — the header-less row needs
+/// at least one segment) and any non-array fall back to the default three.
+export function coerceLivebarSegments(raw: unknown): string[] {
+  const out: string[] = []
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item !== 'string' || !LIVEBAR_SEGMENTS.includes(item)) continue
+      if (out.includes(item)) continue
+      out.push(item)
+    }
+  }
+  return out.length > 0 ? out : [...DEFAULT_LIVEBAR_SEGMENTS]
 }
 
 export const defaultSettings: Settings = {
@@ -54,6 +109,10 @@ export const defaultSettings: Settings = {
   defaultShell: null,
   sidebarWidth: null,
   storestation: { daemonEnabled: false, autostartEnabled: false },
+  agentsViewPlacement: 'off',
+  agentsViewSplitHeight: null,
+  switcherLabels: { ...DEFAULT_SWITCHER_LABELS },
+  livebar: { enabled: true, segments: [...DEFAULT_LIVEBAR_SEGMENTS] },
 }
 
 /// Coerce an unknown invoke payload into a complete Settings object: missing
@@ -93,6 +152,46 @@ export function coerceSettings(raw: unknown): Settings {
       daemonEnabled: r.storestation?.daemonEnabled === true,
       autostartEnabled: r.storestation?.autostartEnabled === true,
     },
+    // #146: the Agents View placement — only the three known values survive;
+    // junk (or a legacy file without the key) is "off", today's sidebar.
+    agentsViewPlacement:
+      r.agentsViewPlacement === 'docked' || r.agentsViewPlacement === 'separate'
+        ? r.agentsViewPlacement
+        : 'off',
+    // #146: the split height — the sidebarWidth coercion verbatim (positive
+    // finite number rounded to whole px; the Rust u32 rejects floats).
+    agentsViewSplitHeight:
+      typeof r.agentsViewSplitHeight === 'number' &&
+      Number.isFinite(r.agentsViewSplitHeight) &&
+      r.agentsViewSplitHeight > 0
+        ? Math.round(r.agentsViewSplitHeight)
+        : null,
+    // #146: labels coerce per-label — a non-blank string survives, a blank
+    // (or junk) field falls back to ITS default while the others keep their
+    // saved names.
+    switcherLabels: {
+      local:
+        typeof r.switcherLabels?.local === 'string' && r.switcherLabels.local.trim() !== ''
+          ? r.switcherLabels.local
+          : defaultSettings.switcherLabels.local,
+      agents:
+        typeof r.switcherLabels?.agents === 'string' && r.switcherLabels.agents.trim() !== ''
+          ? r.switcherLabels.agents
+          : defaultSettings.switcherLabels.agents,
+      ssh:
+        typeof r.switcherLabels?.ssh === 'string' && r.switcherLabels.ssh.trim() !== ''
+          ? r.switcherLabels.ssh
+          : defaultSettings.switcherLabels.ssh,
+    },
+    // #146: the Livebar block — the gate defaults ON (the recorded PO
+    // exception): only an explicit false turns it off, so a pre-v2.0.0 file
+    // (no key at all) loads with the tray present, matching the Rust
+    // per-field serde default. The segment list goes through the shared
+    // pool coercion.
+    livebar: {
+      enabled: r.livebar?.enabled !== false,
+      segments: coerceLivebarSegments(r.livebar?.segments),
+    },
   }
 }
 
@@ -118,6 +217,14 @@ export const SETTING_KEYS: ReadonlyArray<string> = [
   'show-tab-folders',
   'default-shell',
   'sidebar-width',
+  // #146 (v2.0.0): agents view, switcher labels, livebar.
+  'agents-view-placement',
+  'agents-view-split-height',
+  'switcher-label-local',
+  'switcher-label-agents',
+  'switcher-label-ssh',
+  'livebar-enabled',
+  'livebar-segments',
 ]
 
 export type SettingError = {
@@ -135,10 +242,15 @@ const strictBool = (value: string): boolean | null =>
 
 /// Validate + coerce one `settings set` (the UI toggle's twin). The error
 /// codes mirror the CLI catalog: an unknown key is settingNotFound, a bad
-/// value is badParams.
+/// value is badParams. `current` feeds the nested blocks (the switcher
+/// labels, the livebar): the patch must carry the WHOLE block — applySettings
+/// merges patches shallowly — so a one-label change rebuilds the block from
+/// the current values (defaulting to `defaultSettings`, which is what the
+/// offline CLI and the tests pass).
 export function applySettingByKey(
   key: string,
   value: string,
+  current: Settings = defaultSettings,
 ): SettingPatchOutcome {
   const badValue = (message: string): SettingPatchOutcome => ({
     ok: false,
@@ -215,6 +327,112 @@ export function applySettingByKey(
       }
       return { ok: true, patch: { sidebarWidth: n }, value: String(n) }
     }
+    // #146 (v2.0.0): the same contracts the Rust CLI's settings_set carries —
+    // strict on SET (junk refused, valid values named); the junk-tolerant
+    // coercion is the LOAD path's (coerceSettings) job.
+    case 'agents-view-placement': {
+      if (value !== 'off' && value !== 'docked' && value !== 'separate') {
+        return {
+          ok: false,
+          error: {
+            code: 'badParams',
+            message: `invalid agents view placement "${value}" — use off, docked or separate`,
+            next: [],
+          },
+        }
+      }
+      return { ok: true, patch: { agentsViewPlacement: value }, value }
+    }
+    case 'agents-view-split-height': {
+      // "auto" clears back to the CSS default — the sidebar-width contract.
+      if (value.trim().toLowerCase() === 'auto') {
+        return { ok: true, patch: { agentsViewSplitHeight: null }, value: 'auto' }
+      }
+      const n = Number(value)
+      if (!Number.isInteger(n) || n <= 0) {
+        return {
+          ok: false,
+          error: {
+            code: 'badParams',
+            message: `invalid value "${value}" for agents-view-split-height — a whole number of pixels`,
+            next: [],
+          },
+        }
+      }
+      return { ok: true, patch: { agentsViewSplitHeight: n }, value: String(n) }
+    }
+    case 'switcher-label-local':
+    case 'switcher-label-agents':
+    case 'switcher-label-ssh': {
+      // A label is any non-blank text; the patch carries the WHOLE
+      // switcherLabels block (applySettings merges shallowly), rebuilt from
+      // `current` so the other two labels keep their saved names.
+      const label = value.trim()
+      if (label === '') {
+        return {
+          ok: false,
+          error: { code: 'badParams', message: `${key} needs a non-blank label`, next: [] },
+        }
+      }
+      const field =
+        key === 'switcher-label-local' ? 'local' : key === 'switcher-label-agents' ? 'agents' : 'ssh'
+      return {
+        ok: true,
+        patch: { switcherLabels: { ...current.switcherLabels, [field]: label } },
+        value: label,
+      }
+    }
+    case 'livebar-enabled': {
+      const flag = strictBool(value)
+      if (flag == null) {
+        return {
+          ok: false,
+          error: {
+            code: 'badParams',
+            message: `invalid value "${value}" for a boolean setting — use true or false`,
+            next: [],
+          },
+        }
+      }
+      return { ok: true, patch: { livebar: { ...current.livebar, enabled: flag } }, value }
+    }
+    case 'livebar-segments': {
+      // A comma-joined list from the 9-segment pool: entries trimmed,
+      // unknown refused (the Settings configurator refuses them too),
+      // duplicates dropped keeping first-occurrence order; at least one
+      // must survive (the header-less row needs one).
+      const seen: string[] = []
+      for (const entry of value.split(',')) {
+        const s = entry.trim()
+        if (s === '') continue
+        if (!LIVEBAR_SEGMENTS.includes(s)) {
+          return {
+            ok: false,
+            error: {
+              code: 'badParams',
+              message: `unknown livebar segment "${s}" — use: ${LIVEBAR_SEGMENTS.join(', ')}`,
+              next: [],
+            },
+          }
+        }
+        if (!seen.includes(s)) seen.push(s)
+      }
+      if (seen.length === 0) {
+        return {
+          ok: false,
+          error: {
+            code: 'badParams',
+            message: `livebar-segments needs at least one segment — use: ${LIVEBAR_SEGMENTS.join(', ')}`,
+            next: [],
+          },
+        }
+      }
+      return {
+        ok: true,
+        patch: { livebar: { ...current.livebar, segments: seen } },
+        value: seen.join(','),
+      }
+    }
     default:
       return {
         ok: false,
@@ -249,6 +467,22 @@ export function readSettingByKey(settings: Settings, key: string): string | null
       return settings.defaultShell ?? 'auto'
     case 'sidebar-width':
       return settings.sidebarWidth == null ? 'auto' : String(settings.sidebarWidth)
+    case 'agents-view-placement':
+      return settings.agentsViewPlacement
+    case 'agents-view-split-height':
+      return settings.agentsViewSplitHeight == null
+        ? 'auto'
+        : String(settings.agentsViewSplitHeight)
+    case 'switcher-label-local':
+      return settings.switcherLabels.local
+    case 'switcher-label-agents':
+      return settings.switcherLabels.agents
+    case 'switcher-label-ssh':
+      return settings.switcherLabels.ssh
+    case 'livebar-enabled':
+      return String(settings.livebar.enabled)
+    case 'livebar-segments':
+      return settings.livebar.segments.join(',')
     default:
       return null
   }

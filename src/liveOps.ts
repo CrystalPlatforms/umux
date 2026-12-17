@@ -237,7 +237,10 @@ export function handleLiveOp(
         answer(id, opErr('badParams', 'params need "key" and "value"'))
         return true
       }
-      const outcome = applySettingByKey(key, value)
+      // The current settings feed the nested blocks (#146): a one-label /
+      // one-flag change rebuilds its whole block from the live values so
+      // applySettings' shallow merge never wipes the siblings.
+      const outcome = applySettingByKey(key, value, deps.settings())
       if (!outcome.ok) {
         answer(id, { ok: false, error: outcome.error })
         return true

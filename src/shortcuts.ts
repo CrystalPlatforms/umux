@@ -22,6 +22,7 @@ export type Command =
   | 'split-vertical'
   | 'close-panel'
   | 'toggle-zoom'
+  | 'jump-to-unread'
   | 'open-settings'
 
 /// Shape of the keyboard event matchShortcut consumes. `activeTag` is the
@@ -55,6 +56,11 @@ const TABLE: Record<string, Command> = {
   e: 'split-vertical',
   w: 'close-panel',
   z: 'toggle-zoom',
+  // Jump-to-unread (#57, v2.0.0 — plan decision 7): Ctrl+Shift+U was the
+  // free letter. If webkitGTK's Ctrl+Shift+U unicode-entry chord interferes
+  // on Ubuntu in HITL, the documented fallback is Ctrl+Shift+J — a one-line
+  // table change.
+  u: 'jump-to-unread',
 }
 
 // Arrow keys carry a Shift-state-independent name, so they live in their own

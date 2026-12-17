@@ -15,7 +15,7 @@
 
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
+import { emit, listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 // #107 / story 16: the app's own version API — the Settings updater row
 // reads the INSTALLED version from here, never a hardcoded string.
@@ -64,6 +64,8 @@ import {
   setTabPinned,
   separateTab,
   activeTabOf,
+  panelJumpActions,
+  applyJumpActions,
   splitPanel,
   resizePanel,
   closePanel,
@@ -115,8 +117,24 @@ import {
 import { NotificationMuteButton } from './NotificationMuteButton'
 import { AgentStatusIndicator } from './AgentStatusIndicator'
 import { AgentStatusMachine, WaitingPingGate, type AgentStatus } from './agentStatus'
+import {
+  emptyAgentsView,
+  reconcileAgentsView,
+  type AgentViewRow,
+  type AgentsViewRuntime,
+} from './agentsView'
+import {
+  initialUnreadMarkers,
+  notePanelViewed,
+  notePresenceFlip,
+  noteStatusTransition,
+  unreadVisible,
+  forgetPanel,
+  mostRecentUnread,
+  type UnreadMarkers,
+} from './unreadMarkers'
 import { type NotificationTarget } from './notificationRouting'
-import { isAiCliProcess } from './aiCli'
+import { aiCliNameOf } from './aiCli'
 import { SettingsDialog } from './SettingsDialog'
 import { CloseConfirmDialog } from './CloseConfirmDialog'
 import {
@@ -136,6 +154,7 @@ import {
 import { isWindowsPlatform } from './importWizard'
 import { applyBranchAnswers, branchDirsByTab, branchQueryDirs } from './tabBranch'
 import { tabFolderLines, formatFolderTail } from './tabFolders'
+import type { LivebarRowData } from './livebarSegments'
 import { formatPorts, localPtyIds, unionPorts } from './tabPorts'
 import {
   defaultUpdaterApi,
@@ -358,6 +377,15 @@ function SettingsIcon({ className }: IconProps) {
 
 // --- Context menu state ------------------------------------------------------
 
+/// The sidebar view switcher's tabs (#130, v2.0.0). The keys double as the
+/// `switcherLabels` settings fields, so one lookup renders the (renameable)
+/// label for each. `agents` only appears as a tab while the Agents View
+/// placement is "separate" (#135). `ssh` survives in the union ONLY as the
+/// settings label's key — the switcher renders no SSH tab (PO 2026-12-14:
+/// no coming-soon placeholders in the UI; v2.5.0 slots the view in without
+/// touching the switcher again).
+type SidebarView = 'local' | 'agents' | 'ssh'
+
 type MenuState = {
   x: number
   y: number
@@ -367,6 +395,9 @@ type MenuState = {
   // tab-scoped actions (Rename tab / Pin tab / Close tab) show instead of
   // the workspace-list actions.
   tabId?: string
+  // Set when the menu was opened from a VIEW-SWITCHER tab (#130, v2.0.0):
+  // the switcher's own action (Rename) shows alone.
+  switcherFor?: SidebarView
   // Set when the menu was opened from a GROUP row (#48): the group actions
   // (Rename group / Delete group) show alongside the shared ones.
   groupId?: string
@@ -480,9 +511,14 @@ type PanelSurfacesProps = {
   // the tab, so each closes its PTY and boots a fresh shell — "restart this
   // terminal pane(-s) completely" from the tab context menu.
   restartToken?: number
+  // Unread markers (#56, v2.0.0): the host decides per pane (it owns the
+  // marked record, the statuses and the viewed answer — `focused &&
+  // activePanelId === p.id` here); an unread pane wears a RING. This is not
+  // a status chip: chips stay on the workspace rows (#37 rule).
+  isPanelUnread: (panelId: string) => boolean
 }
 
-function PanelSurfaces({ workspaceId, workspaceName, tabId, layout, activePanelId, focused, firstLeafId, panels, zoomedPanelId, onToggleZoom, onResize, onResizeEnd, onClose, onFocusPanel, onPanelActivity, onPanelCompletion, onPanelViewportResize, onPanelUserInput, onPanelOpened, statuses, statusEnabled, shell, restartToken }: PanelSurfacesProps) {
+function PanelSurfaces({ workspaceId, workspaceName, tabId, layout, activePanelId, focused, firstLeafId, panels, zoomedPanelId, onToggleZoom, onResize, onResizeEnd, onClose, onFocusPanel, onPanelActivity, onPanelCompletion, onPanelViewportResize, onPanelUserInput, onPanelOpened, statuses, statusEnabled, shell, restartToken, isPanelUnread }: PanelSurfacesProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
 
@@ -558,11 +594,16 @@ function PanelSurfaces({ workspaceId, workspaceName, tabId, layout, activePanelI
         // streams keep running; the reveal re-fits via ResizeObserver).
         const zoomed = zoomedPanelId === p.id
         const covered = zoomedPanelId != null && !zoomed
+        const panelUnread = isPanelUnread(p.id)
         const classes = [
           'surface',
           activePanelId === p.id ? 'is-active' : '',
           zoomed ? 'is-zoomed' : '',
           covered ? 'is-hidden' : '',
+          // Unread ring (#56): an agent finished in this pane while nobody
+          // was looking at it. The viewed pane can never wear it — the mark
+          // clears on view before it could render.
+          panelUnread ? 'is-unread' : '',
         ]
           .filter(Boolean)
           .join(' ')
@@ -651,6 +692,58 @@ function PanelCloseButton({ onClose, short }: PanelCloseButtonProps) {
 
 type PanelZoomButtonProps = { zoomed: boolean; short: string; onToggle: () => void }
 
+/// The Agents View rows (v2.0.0 / #128/#129, plan F5) — shared by BOTH
+/// placements (the docked section and the separate switcher view). Each row
+/// renders F3's model: status chip + tab name (+ the workspace name when the
+/// rows span workspaces) + folder tail; the whole row CLICKS through F2's
+/// navigator (expand → switch → activate → focus), which also clears the
+/// panel's unread marker. An unread row wears the underline — the same
+/// conjunction the pane ring and tab badge render from. The row of the
+/// panel being VIEWED right now (#152) wears `is-active` — the same
+/// `viewedPanelId` (focused pane of the active tab of the active workspace)
+/// that highlights the active tab and pane. NO empty state: an empty Agents
+/// View renders nothing but its header (the callers decide).
+function AgentsRowList({
+  rows,
+  spanWorkspaces,
+  activePanelId,
+  onJump,
+  testPrefix,
+}: {
+  rows: AgentViewRow[]
+  spanWorkspaces: boolean
+  activePanelId: string | null
+  onJump: (panelId: string) => void
+  testPrefix: string
+}) {
+  return (
+    <ul className="agents-rows" data-testid={`${testPrefix}-rows`}>
+      {rows.map((row) => (
+        <li key={row.panelId}>
+          <button
+            type="button"
+            className={`agents-row${row.unread ? ' is-unread' : ''}${
+              row.panelId === activePanelId ? ' is-active' : ''
+            }`}
+            data-testid={`${testPrefix}-row-${row.panelId}`}
+            title={row.folder ?? row.workspace}
+            onClick={() => onJump(row.panelId)}
+          >
+            <AgentStatusIndicator status={row.status} />
+            {spanWorkspaces && (
+              <span className="agents-row__workspace">{row.workspace}</span>
+            )}
+            <span className="agents-row__tab">{row.tab}</span>
+            {row.folder != null && (
+              <span className="agents-row__folder">{formatFolderTail(row.folder)}</span>
+            )}
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 /// The per-pane zoom toggle (#40 / story 48): expands THIS panel to fill the
 /// tab and — zoomed — offers the reverse. Toggles the exact same state the
 /// Ctrl+Shift+Z shortcut does.
@@ -731,6 +824,46 @@ export function WorkspaceShell() {
   const menuOpenedAtRef = useRef(0)
   const [collapsed, setCollapsed] = useState(false)
 
+  // --- View switcher (#130, v2.0.0) ------------------------------------------
+  //
+  // Which sidebar view is showing. RUNTIME state — Local on every launch
+  // (the story names no persistence requirement), and the labels themselves
+  // are the PERSISTED half (settings.switcherLabels, B1's keys). The Agents
+  // tab exists only in the "separate" placement (#135).
+  const [sidebarView, setSidebarView] = useState<SidebarView>('local')
+  // Inline label rename (double-click or the context menu's Rename): which
+  // tab is being edited and the draft. The INPUT gets the same text-field
+  // shortcut suppression every rename field has (activeTagOf).
+  const [editingSwitcher, setEditingSwitcher] = useState<SidebarView | null>(null)
+  const [editSwitcherLabel, setEditSwitcherLabel] = useState('')
+  const switcherLabelOf = (view: SidebarView): string =>
+    settingsRef.current.switcherLabels[view]
+  const startSwitcherRename = (view: SidebarView) => {
+    setEditingSwitcher(view)
+    setEditSwitcherLabel(switcherLabelOf(view))
+  }
+  const commitSwitcherRename = (view: SidebarView) => {
+    const label = editSwitcherLabel
+    setEditingSwitcher(null)
+    setEditSwitcherLabel('')
+    // A blank commit is a NO-OP: the old label stays (the per-label defaults
+    // live in the load coercion, not here — renaming never reverts).
+    if (label.trim() === '') return
+    if (label === switcherLabelOf(view)) return
+    applySettings({
+      switcherLabels: { ...settingsRef.current.switcherLabels, [view]: label },
+    })
+  }
+  const openSwitcherMenu = (e: React.MouseEvent, view: SidebarView) => {
+    e.preventDefault()
+    e.stopPropagation()
+    holdPortsTip()
+    portsSeq.current += 1
+    setPortsTip(null)
+    menuOpenedAtRef.current = Date.now()
+    setMenu({ x: e.clientX, y: e.clientY, header: false, switcherFor: view })
+  }
+
   // --- Sidebar resize (HITL 2026-08-30) --------------------------------------
   // The sidebar's right edge is a drag handle: the user widens/narrows it
   // (collapse/expand stays a separate gesture). Floor is the default width
@@ -798,6 +931,70 @@ export function WorkspaceShell() {
       e.currentTarget.releasePointerCapture(e.pointerId)
     } catch {
       // The capture may already be gone (pointerup outside) — nothing to do.
+    }
+  }
+
+  // --- Docked Agents View split (#128/#129/#135, v2.0.0 / plan F5) ----------
+  //
+  // The docked section sits at the bottom of the Local view behind a
+  // VERTICAL (up-down) drag-resizable split — the sidebar's horizontal edge
+  // drag is the pattern, rotated: the handle is the section's top edge, and
+  // dragging up GROWS the section. The height persists through
+  // `agentsViewSplitHeight` (the sidebarWidth precedent: local state during
+  // the drag, one settings write on release, load_settings seeds it back).
+  // The AGENTS header line itself never resizes — only the rows body does,
+  // so the header stays visible at any height (AC's "sensible minimum").
+  const [agentsExpanded, setAgentsExpanded] = useState(false)
+  const [agentsSplitHeight, setAgentsSplitHeight] = useState<number | null>(null)
+  const [resizingAgentsDock, setResizingAgentsDock] = useState(false)
+  const agentsDockDragRef = useRef<{ startY: number; startHeight: number } | null>(null)
+  // The drag's LIVE height, read on release (same discipline as
+  // sidebarLiveWidthRef — React batching must not lose the last move).
+  const agentsDockLiveHeightRef = useRef<number | null>(null)
+  const AGENTS_DOCK_MIN_HEIGHT = 40
+  const AGENTS_DOCK_DEFAULT_HEIGHT = 180
+  const agentsDockMaxHeight = () =>
+    Math.max(AGENTS_DOCK_MIN_HEIGHT, Math.floor(window.innerHeight * 0.6))
+  const appliedAgentsDockHeight = Math.min(
+    Math.max(agentsSplitHeight ?? AGENTS_DOCK_DEFAULT_HEIGHT, AGENTS_DOCK_MIN_HEIGHT),
+    agentsDockMaxHeight(),
+  )
+  const onAgentsDockResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    agentsDockDragRef.current = {
+      startY: e.clientY,
+      startHeight: appliedAgentsDockHeight,
+    }
+    agentsDockLiveHeightRef.current = null
+    setResizingAgentsDock(true)
+  }
+  const onAgentsDockResizeMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = agentsDockDragRef.current
+    if (drag == null) return
+    // Dragging UP grows the section. Rounded to whole px — the Rust u32
+    // settings field rejects floats (the sidebar width's 2026-09-16 bug).
+    const next = Math.round(
+      Math.min(
+        Math.max(drag.startHeight - (e.clientY - drag.startY), AGENTS_DOCK_MIN_HEIGHT),
+        agentsDockMaxHeight(),
+      ),
+    )
+    agentsDockLiveHeightRef.current = next
+    setAgentsSplitHeight(next)
+  }
+  const onAgentsDockResizeEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (agentsDockDragRef.current == null) return
+    agentsDockDragRef.current = null
+    const height = agentsDockLiveHeightRef.current
+    agentsDockLiveHeightRef.current = null
+    setResizingAgentsDock(false)
+    if (height != null) applySettings({ agentsViewSplitHeight: height })
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    } catch {
+      // Pointerup may land outside — nothing to do.
     }
   }
 
@@ -1330,6 +1527,14 @@ export function WorkspaceShell() {
   // the Settings switch are one source of truth (supersedes v0.1's
   // session-only mute).
   const [settings, setSettings] = useState<Settings>(defaultSettings)
+  // #152 (PO round 4): the switcher is a "docked"/"separate"-only affordance —
+  // placement "off" hides the whole nav. A placement flip can strand
+  // sidebarView on 'agents' (tab clicked while "separate", then the setting
+  // changes) — clamp it back to Local so the sidebar always falls back to the
+  // plain workspace list the pre-v2.0.0 app rendered.
+  useEffect(() => {
+    if (settings.agentsViewPlacement !== 'separate') setSidebarView('local')
+  }, [settings.agentsViewPlacement])
   const [settingsOpen, setSettingsOpen] = useState(false)
   // The installed app version (#107 / story 16): read ONCE through the
   // app's own version API and handed to the Settings dialog's updater row.
@@ -1566,6 +1771,8 @@ export function WorkspaceShell() {
   // signature skips the round-trip entirely. A failed call only logs: a
   // missing label beats a broken sidebar (the row stays clean).
   const [branchLabels, setBranchLabels] = useState<Record<string, string>>({})
+  const branchLabelsRef = useRef(branchLabels)
+  branchLabelsRef.current = branchLabels
   const dirsSigRef = useRef('')
   useEffect(() => {
     const dirs = branchQueryDirs(state, settingsRef.current.sessionRestoreEnabled)
@@ -1793,6 +2000,12 @@ export function WorkspaceShell() {
   useEffect(() => {
     setSidebarWidth(settings.sidebarWidth)
   }, [settings.sidebarWidth])
+
+  // The docked Agents View split seeds from the same settings fetch (F5):
+  // null = the CSS default height.
+  useEffect(() => {
+    setAgentsSplitHeight(settings.agentsViewSplitHeight)
+  }, [settings.agentsViewSplitHeight])
 
   // Ref-stable applySettings for DEFERRED saves: a timeout closure must
   // merge into the LATEST settings, never the render that scheduled it (a
@@ -2305,6 +2518,27 @@ export function WorkspaceShell() {
     return openWorkspace(state, ids[nextIdx])
   }
 
+  // Land on a panel (#57, v2.0.0 / plan F2): the shared navigation routine —
+  // expand collapsed groups, activate + open the workspace, activate the
+  // tab, focus the panel — composed by the pure navigator over the SAME ops
+  // the sidebar's own gestures use. Landing VIEWED the panel, so its unread
+  // marker clears (F1's model; the viewed-reconciliation effect would catch
+  // it one render later — this makes the clear immediate). Unknown panels
+  // navigate nowhere; an already-active panel is a no-op jump that still
+  // clears (the click that landed here counts as viewing).
+  const jumpToPanel = (panelId: string) => {
+    const actions = panelJumpActions(stateRef.current, panelId)
+    if (actions == null) return
+    if (actions.length > 0) {
+      persist(applyJumpActions(stateRef.current, actions))
+    }
+    setUnread((m) => notePanelViewed(m, panelId))
+  }
+  // Ref mirror for mount-time listeners (the Livebar menu-click path reads
+  // through this, same discipline as stateRef).
+  const jumpToPanelRef = useRef(jumpToPanel)
+  jumpToPanelRef.current = jumpToPanel
+
   const dispatchShortcut = (cmd: ReturnType<typeof matchShortcut>) => {
     if (cmd == null) return
     const activeId = state.activeId
@@ -2352,6 +2586,16 @@ export function WorkspaceShell() {
         // persist (no config write, nothing to save).
         if (activeId != null) setState(toggleZoom(stateRef.current, activeId))
         break
+      case 'jump-to-unread': {
+        // Ctrl+Shift+U (#57, v2.0.0): land on the MOST RECENTLY signaled
+        // unread panel. No unread panels → a silent no-op (no error UI).
+        // Landing clears that panel's marker, so the next press naturally
+        // cycles to the next-most-recent unread — the documented cycling
+        // falls straight out of the model, no extra state.
+        const target = mostRecentUnread(unreadRef.current)
+        if (target != null) jumpToPanel(target)
+        break
+      }
     }
   }
 
@@ -2407,6 +2651,9 @@ export function WorkspaceShell() {
   }, [state, fullscreenTab])
 
   const startCreate = () => {
+    // The create form lives in the LOCAL view (v2.0.0 switcher): a "New
+    // workspace" fired from another view's context menu lands there first.
+    setSidebarView('local')
     setCreatingKind('workspace')
     setEditingId(null)
     setEditingGroupId(null)
@@ -2415,6 +2662,7 @@ export function WorkspaceShell() {
   /// The "New group" action (#48): the same inline-field pattern, appending
   /// an empty group at the end of the top level.
   const startCreateGroup = () => {
+    setSidebarView('local')
     setCreatingKind('group')
     setEditingId(null)
     setEditingGroupId(null)
@@ -3304,6 +3552,33 @@ export function WorkspaceShell() {
   // Counts 500ms ticks so the presence poll fires every 4th one (~2s).
   const presenceTickCount = useRef(0)
   const [statuses, setStatuses] = useState<Record<string, AgentStatus>>({})
+  // --- Unread markers (v2.0.0 / #56, plan F1) --------------------------------
+  //
+  // The pure model in unreadMarkers.ts, fed by the SAME signals the machines
+  // consume: status transitions (already diffed — per-chunk calls never
+  // reach the state update), real presence flips, and the "viewed" inputs
+  // (focus / typing / activation). Window focus is not an input anywhere —
+  // an alt-tab can never clear a marker (PRD assumption).
+  const [unread, setUnread] = useState<UnreadMarkers>(initialUnreadMarkers)
+  const unreadRef = useRef(unread)
+  unreadRef.current = unread
+  // Presence (model v2), kept as a NAME map for the Agents View (#128,
+  // v2.0.0): panelId -> the known AI CLI's canonical name. The machines only
+  // ever see the boolean (applySignal 'presence'); the NAME lands here from
+  // the same poll answers, so the view can say "claude" instead of a bare
+  // dot. Entries live exactly as long as the panel's pty entry.
+  const [presence, setPresence] = useState<Record<string, string>>({})
+  const presenceRef = useRef(presence)
+  presenceRef.current = presence
+  // "Currently viewed" = the focused panel of the ACTIVE tab of the ACTIVE
+  // workspace — the panel that visibly owns the keyboard (activePanelOf's
+  // first-panel fallback covers the boot state). Only this panel may never
+  // carry a marker; background tabs / other workspaces are unviewed no
+  // matter what the OS window is doing.
+  const isViewedPanel = useCallback((panelId: string): boolean => {
+    const s = stateRef.current
+    return s.activeId != null && activePanelOf(s, s.activeId) === panelId
+  }, [])
   const applySignal = useCallback(
     (
       panelId: string,
@@ -3318,6 +3593,7 @@ export function WorkspaceShell() {
       }
       const before = machine.status
       const now = performance.now()
+      let presenceFlipped = false
       if (signal === 'activity') machine.onActivity(now, value as number)
       else if (signal === 'completion') machine.onCompletion(now)
       else if (signal === 'resize') machine.onRedraw(now)
@@ -3327,6 +3603,7 @@ export function WorkspaceShell() {
         // exited or a fresh one appeared): the poll repeats "still present"
         // every ~2s and those answers must not re-arm (the ~10s ping spam).
         if (machine.onPresence(now, value === true)) {
+          presenceFlipped = true
           waitingPingGate.current.onPresenceChanged(panelId)
         }
       }
@@ -3334,9 +3611,24 @@ export function WorkspaceShell() {
       const after = machine.status
       if (after !== before) {
         setStatuses((prev) => ({ ...prev, [panelId]: after }))
+        // The unread layer sees the SAME transition, with the viewed answer
+        // computed NOW (a completion landing on the panel the user is
+        // looking at never marks — F1's transition table).
+        setUnread((m) =>
+          noteStatusTransition(m, panelId, after, isViewedPanel(panelId), now),
+        )
+      }
+      if (presenceFlipped) {
+        setUnread((m) => notePresenceFlip(m, panelId, now))
+      }
+      // Focus and typing are the USER's "I am looking at this" gestures —
+      // both clear the panel's marker outright (the machine's own NA-clearing
+      // stays the sole clearer of chips; markers layer above it).
+      if (signal === 'focus' || signal === 'input') {
+        setUnread((m) => notePanelViewed(m, panelId))
       }
     },
-    [],
+    [isViewedPanel],
   )
   const notePanelActivity = useCallback(
     (panelId: string, bytes: number) => applySignal(panelId, 'activity', bytes),
@@ -3491,6 +3783,133 @@ export function WorkspaceShell() {
     }
   }, [state.activeId, applySignal])
 
+  // Viewing clears markers (#56): whenever the rendered active panel changes
+  // — workspace switch, tab switch, panel focus — the panel that BECAME the
+  // viewed one drops its marker. This is the structural twin of the explicit
+  // focus/input clears in applySignal: it also covers activations that fire
+  // no per-panel signal, and is idempotent for the unchanged case.
+  const viewedPanelId =
+    state.activeId != null ? activePanelOf(state, state.activeId) : null
+  useEffect(() => {
+    if (viewedPanelId == null) return
+    setUnread((m) => notePanelViewed(m, viewedPanelId))
+  }, [viewedPanelId])
+
+  // --- Agents View data model (#128, v2.0.0 / plan F3) -----------------------
+  //
+  // The pure reconcile (agentsView.ts) runs whenever ANY row input moves —
+  // the workspace tree, the live statuses, the presence names, the unread
+  // markers, the viewed panel — and holds the ordered rows both sidebar
+  // renderings (F5) and the Livebar (F6) render from. Membership/ordering
+  // decisions live in the pure module; this is only the host glue.
+  const [agentsView, setAgentsView] = useState<AgentsViewRuntime>(emptyAgentsView)
+  const agentsViewRef = useRef(agentsView)
+  agentsViewRef.current = agentsView
+  useEffect(() => {
+    setAgentsView(
+      reconcileAgentsView(
+        agentsViewRef.current,
+        {
+          state: stateRef.current,
+          statuses,
+          presence,
+          lastSignalAt: unreadRef.current.lastSignalAt,
+          unread: unreadRef.current,
+          viewedPanelId,
+          sessionRestoreEnabled: settingsRef.current.sessionRestoreEnabled,
+        },
+        performance.now(),
+      ),
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, statuses, presence, unread, viewedPanelId, settings.sessionRestoreEnabled])
+  // Rows spanning more than one workspace show WHICH workspace each row
+  // sits in (F5's rendering rule); a single-workspace set drops the column.
+  const agentsSpanWorkspaces =
+    new Set(agentsView.rows.map((r) => r.workspaceId)).size > 1
+
+  // --- Livebar feeds (v2.0.0 / #181–#183, plan F6) ---------------------------
+  //
+  // The livebar is a SEPARATE WINDOW — it cannot read this component's
+  // state, so the shell pushes the RAW row data (the F3 model + the git
+  // branch cache resolved per panel) and the ONE segment config; the page
+  // renders through the shared pure renderer and mirrors the cells into the
+  // tray menu (decision 8: one config drives panel + menu + preview). A 2s
+  // heartbeat keeps a freshly-opened panel fed even when nothing changes.
+  const pushLivebarRows = useCallback(() => {
+    if (!settingsRef.current.livebar.enabled) return
+    const dirs = branchDirsByTab(stateRef.current, settingsRef.current.sessionRestoreEnabled)
+    // The livebar is a SEPARATE webview with its own performance clock, so
+    // detection times cross the bridge as EPOCH ms (Date.now — the only
+    // clock both windows share): detectedAt(perf) → epoch.
+    const perfNow = performance.now()
+    const epochNow = Date.now()
+    const rows: LivebarRowData[] = agentsViewRef.current.rows.map((r) => {
+      const dir = (dirs[r.tabId] ?? []).find((e) => e.panelId === r.panelId)?.dir ?? null
+      return {
+        panelId: r.panelId,
+        status: r.status,
+        agentType: r.agentType,
+        workspace: r.workspace,
+        tab: r.tab,
+        folder: r.folder,
+        // The cached branch label (the tabBranch seam — async, cached, never
+        // under the PTY lock); null = no repository, the segment hides.
+        branch: dir != null ? (branchLabelsRef.current[dir] ?? null) : null,
+        worktree: null,
+        unread: r.unread,
+        detectedAt: epochNow - Math.max(0, perfNow - r.detectedAt),
+        now: epochNow,
+      }
+    })
+    void emit('livebar_rows', {
+      rows,
+      segments: settingsRef.current.livebar.segments,
+    })
+  }, [])
+  useEffect(() => {
+    if (!settings.livebar.enabled) return
+    pushLivebarRows()
+    const timer = window.setInterval(pushLivebarRows, 2000)
+    return () => window.clearInterval(timer)
+  }, [settings.livebar.enabled, settings.livebar.segments, agentsView, pushLivebarRows])
+
+  // The tray menu / livebar row click (B2's `livebar_menu_click`): an agent
+  // item OPENS the main window first (show + focus — the window may be
+  // closed; the webview keeps running hidden, so this listener still fires),
+  // then lands on the agent through F2's navigator (which clears the
+  // unread marker). "Open Livebar" shows the panel near the cursor (the
+  // backend command repositions). Reads through jumpToPanelRef so the
+  // mount-time listener never goes stale.
+  useEffect(() => {
+    let cancelled = false
+    let unlisten: (() => void) | undefined
+    listen<{ kind?: string; panelId?: string }>('livebar_menu_click', (event) => {
+      const p = event.payload ?? {}
+      if (p.kind === 'agent' && typeof p.panelId === 'string' && p.panelId !== '') {
+        const win = getCurrentWindow()
+        void win
+          .show()
+          .then(() => win.setFocus())
+          .catch((e) => console.error('livebar jump show failed:', e))
+        jumpToPanelRef.current(p.panelId)
+      } else if (p.kind === 'open') {
+        void invoke('livebar_show_panel').catch((e) =>
+          console.error('livebar_show_panel failed:', e),
+        )
+      }
+    })
+      .then((un) => {
+        if (cancelled) un()
+        else unlisten = un
+      })
+      .catch((e) => console.error('livebar_menu_click listener failed:', e))
+    return () => {
+      cancelled = true
+      unlisten?.()
+    }
+  }, [])
+
   // Quiet-check tick (working -> idle once output goes silent) plus pruning of
   // machines whose panel no longer exists in any open workspace (closing a
   // panel or workspace must not leak its machine). One interval for every
@@ -3505,8 +3924,16 @@ export function WorkspaceShell() {
       }
       // Prune backend-handle reports alongside the machines (#28): a closed
       // panel's entry must go so the map only ever describes live panels.
+      // The presence NAME map (#128) follows its pty entry out.
       for (const pid of ptyIdsRef.current.keys()) {
-        if (!live.has(pid)) ptyIdsRef.current.delete(pid)
+        if (!live.has(pid)) {
+          ptyIdsRef.current.delete(pid)
+          setPresence((prev) => {
+            if (!(pid in prev)) return prev
+            const { [pid]: _gone, ...rest } = prev
+            return rest
+          })
+        }
       }
       let changed = false
       const now = performance.now()
@@ -3514,6 +3941,9 @@ export function WorkspaceShell() {
         if (!live.has(panelId)) {
           machines.delete(panelId)
           waitingPingGate.current.forget(panelId)
+          // The unread records die with the panel too (PTY lifetime — plan
+          // decision 3): a closed panel can never sit marked forever.
+          setUnread((m) => forgetPanel(m, panelId))
           changed = true
           continue
         }
@@ -3572,9 +4002,27 @@ export function WorkspaceShell() {
             { panels: localPanels },
           )
             .then((answers) => {
+              // The NAME map rides the same answers (#128): the closed-list
+              // canonical name ("claude", …) is what the Agents View rows
+              // show as the agent type; a non-CLI foreground removes the
+              // panel's entry (the machines still get the boolean).
+              let next = presenceRef.current
+              let changed = false
               for (const answer of answers) {
-                applySignal(answer.panelId, 'presence', isAiCliProcess(answer.process))
+                const name = aiCliNameOf(answer.process)
+                if (name != null) {
+                  if (next[answer.panelId] !== name) {
+                    next = { ...next, [answer.panelId]: name }
+                    changed = true
+                  }
+                } else if (answer.panelId in next) {
+                  const { [answer.panelId]: _gone, ...rest } = next
+                  next = rest
+                  changed = true
+                }
+                applySignal(answer.panelId, 'presence', name != null)
               }
+              if (changed) setPresence(next)
             })
             .catch((e) => console.error('panel_processes failed:', e))
         }
@@ -3802,6 +4250,78 @@ export function WorkspaceShell() {
             </div>
           </div>
 
+        {/* View switcher (#130, v2.0.0): [Local][Agents] above the workspace
+            list, below the app chrome. #152 (PO round 4): the switcher is an
+            OPT-IN affordance — placement "off" (the default) renders NOTHING
+            here, not even the [Local] tab: the sidebar is byte-identical to
+            the pre-v2.0.0 app. "docked" shows [Local] alone (the agents view
+            lives below the list), "separate" adds the [Agents] tab (#135).
+            No SSH tab: the PO removed the coming-soon placeholder
+            (2026-12-14) — v2.5.0 slots its tab in without touching the
+            switcher again. Every label renames in place (double-click /
+            context menu) and persists through B1's switcherLabels. */}
+        {settings.agentsViewPlacement !== 'off' && (
+          <nav
+            className="view-switcher"
+            aria-label="Sidebar views"
+            data-testid="view-switcher"
+          >
+          {(
+            [
+              { key: 'local' as SidebarView, visible: true },
+              {
+                key: 'agents' as SidebarView,
+                visible: settings.agentsViewPlacement === 'separate',
+              },
+            ] as Array<{ key: SidebarView; visible: boolean }>
+          )
+            .filter((t) => t.visible)
+            .map((t) => (
+              <button
+                key={t.key}
+                aria-pressed={sidebarView === t.key}
+                className={`view-tab${sidebarView === t.key ? ' is-active' : ''}`}
+                data-testid={`view-tab-${t.key}`}
+                onClick={() => setSidebarView(t.key)}
+                onDoubleClick={(e) => {
+                  e.stopPropagation()
+                  startSwitcherRename(t.key)
+                }}
+                onContextMenu={(e) => openSwitcherMenu(e, t.key)}
+                onMouseDown={(e) => {
+                  if (isMenuPress(e)) openSwitcherMenu(e, t.key)
+                }}
+              >
+                {editingSwitcher === t.key ? (
+                  <input
+                    className="text-input switcher-rename"
+                    aria-label={`Rename ${settings.switcherLabels[t.key]} view`}
+                    autoFocus
+                    value={editSwitcherLabel}
+                    onChange={(e) => setEditSwitcherLabel(e.target.value)}
+                    onClick={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') commitSwitcherRename(t.key)
+                      if (e.key === 'Escape') {
+                        setEditingSwitcher(null)
+                        setEditSwitcherLabel('')
+                      }
+                    }}
+                    onBlur={() => commitSwitcherRename(t.key)}
+                  />
+                ) : (
+                  <span className="view-tab-label">
+                    {settings.switcherLabels[t.key]}
+                  </span>
+                )}
+              </button>
+            ))}
+          </nav>
+        )}
+
+        {sidebarView === 'local' && (
+          <>
         {creatingKind != null && (
           <div className="create-form">
             <input
@@ -3832,8 +4352,29 @@ export function WorkspaceShell() {
           </div>
         )}
 
+        {/* #152 (PO HITL fix): with the docked split, the Local section wears
+            the Agents section's design — the same dark header bar opens it.
+            Reusing the .agents-header classes keeps the two headers 1:1 by
+            construction; the is-static modifier drops the pointer
+            affordances (Local's list never collapses, so no chevron and no
+            press). Title only — the count/chevron pair reads "running
+            agents" and stays Agents-only. Placement off/separate never
+            mounts this, keeping their sidebar byte-identical. */}
+        {settings.agentsViewPlacement === 'docked' && (
+          <div className="agents-header is-static" data-testid="local-header">
+            <span className="agents-header__title">LOCAL</span>
+          </div>
+        )}
         {/* position: relative (CSS) — the live drag line anchors here. */}
-        <ul className="workspace-list" ref={listRef}>
+        {/* #152: under the docked split the list itself picks up the
+            is-agents-styled field — the Agents rows' spacing and type ramp
+            (see app.css) — while every row keeps its own structure. */}
+        <ul
+          className={`workspace-list${
+            settings.agentsViewPlacement === 'docked' ? ' is-agents-styled' : ''
+          }`}
+          ref={listRef}
+        >
           {/* Boot skeletons (quickupdate 2026-11-18): a handful of placeholder
               rows for the fractions of a second before the store lands — the
               rail never looks broken-empty during a cold start. Decorative
@@ -4126,6 +4667,20 @@ export function WorkspaceShell() {
                             />
                           )}
                         <span className="workspace-name">{entry.workspace.name}</span>
+                        {/* Unread badge (#56): a dot on the row while any of
+                            the workspace's panels waits unread — the same
+                            pure conjunction the pane ring and the tab badge
+                            render from. A badge, NOT a status chip: chips
+                            keep their own block below. */}
+                        {panelIdsOf(state, entry.workspace.id).some((pid) =>
+                          unreadVisible(unread, pid, statuses[pid], viewedPanelId === pid),
+                        ) && (
+                          <span
+                            className="row-unread-badge"
+                            data-testid={`row-unread-${entry.workspace.id}`}
+                            title="Unread agent activity"
+                          />
+                        )}
                       </div>
                       {/* Chip ownership (HITL round 2): when folder lines are
                           on, the chips live INSIDE those lines — the classic
@@ -4303,6 +4858,92 @@ export function WorkspaceShell() {
             />
           )}
         </ul>
+        {/* Docked Agents View (#128/#129/#135, v2.0.0 / plan F5): a section
+            at the bottom of the Local view. NO placement off — this whole
+            block only mounts when the setting says docked, so the default
+            sidebar stays byte-identical. The dark AGENTS header is collapsed
+            by default; its chevron (+count) appears only while agents RUN,
+            and an empty section is just the header line — no EmptyState
+            anywhere. The top edge is the vertical drag-resizable split; its
+            height persists through agentsViewSplitHeight. */}
+        {settings.agentsViewPlacement === 'docked' && (
+          <div
+            className={`agents-dock${resizingAgentsDock ? ' is-resizing' : ''}`}
+            data-testid="agents-dock"
+          >
+            <div
+              className="agents-dock-resizer"
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="Resize Agents View"
+              title="Drag to resize the Agents View"
+              data-testid="agents-dock-resizer"
+              onPointerDown={onAgentsDockResizeStart}
+              onPointerMove={onAgentsDockResizeMove}
+              onPointerUp={onAgentsDockResizeEnd}
+              onPointerCancel={onAgentsDockResizeEnd}
+            />
+            <button
+              type="button"
+              className="agents-header"
+              data-testid="agents-header"
+              aria-expanded={agentsExpanded && agentsView.rows.length > 0}
+              onClick={() => {
+                // An empty section toggles nothing — the header line alone
+                // is the whole story then.
+                if (agentsView.rows.length > 0) setAgentsExpanded((v) => !v)
+              }}
+            >
+              <span className="agents-header__title">AGENTS</span>
+              {agentsView.rows.length > 0 && (
+                <>
+                  <span className="agents-header__count">{agentsView.rows.length}</span>
+                  <ChevronDownIcon
+                    className={`agents-header__chevron${agentsExpanded ? ' is-open' : ''}`}
+                  />
+                </>
+              )}
+            </button>
+            {agentsExpanded && agentsView.rows.length > 0 && (
+              <div
+                className="agents-dock-body"
+                style={{ height: appliedAgentsDockHeight }}
+              >
+                <AgentsRowList
+                  rows={agentsView.rows}
+                  spanWorkspaces={agentsSpanWorkspaces}
+                  activePanelId={viewedPanelId}
+                  onJump={jumpToPanel}
+                  testPrefix="agents-dock"
+                />
+              </div>
+            )}
+          </div>
+        )}
+          </>
+        )}
+        {/* The separate Agents view (#128/#135): a full view behind the
+            [Agents] switcher tab (the tab only exists in this placement).
+            The same rows the docked section renders — F3's model through the
+            shared row list — and the same no-empty-state rule: an empty
+            view is just the empty container. #152: gated on the placement
+            itself too — placement "off" never renders this view, even for a
+            sidebarView the clamp effect has not caught up with yet. */}
+        {settings.agentsViewPlacement === 'separate' && sidebarView === 'agents' && (
+          <div className="sidebar-view agents-separate" data-testid="agents-view">
+            {agentsView.rows.length > 0 && (
+              <AgentsRowList
+                rows={agentsView.rows}
+                spanWorkspaces={agentsSpanWorkspaces}
+                activePanelId={viewedPanelId}
+                onJump={jumpToPanel}
+                testPrefix="agents-view"
+              />
+            )}
+          </div>
+        )}
+        {/* SSH (#151, PO 2026-12-14): nothing renders behind a removed
+            switcher tab — v2.5.0 adds the view together with its tab. */}
         </div>
       </aside>
 
@@ -4361,6 +5002,14 @@ export function WorkspaceShell() {
                     const only = (ws.tabs ?? []).length <= 1
                     const editing = editingTab?.wsId === ws.id && editingTab.tabId === tab.id
                     const label = tab.name ?? `Tab ${i + 1}`
+                    // Tab unread badge (#56): any of the tab's panes is
+                    // unread — the mark, the live needs-attention status and
+                    // the not-viewed answer all read from the same pure rule
+                    // the pane ring uses. A badge, NOT a status chip (the
+                    // chips stay on the workspace rows, #37 rule).
+                    const tabUnread = leafIds(tab.layout).some((pid) =>
+                      unreadVisible(unread, pid, statuses[pid], tabActive && ws.id === state.activeId && activePanelOf(state, ws.id) === pid),
+                    )
                     return (
                       <div
                         key={tab.id}
@@ -4526,6 +5175,17 @@ export function WorkspaceShell() {
                         ) : (
                           <>
                             <span className="tab-name">{label}</span>
+                            {/* Unread badge (#56): a dot after the name while
+                                any pane of this tab waits unread — clears the
+                                moment the panel is viewed (F1's model). */}
+                            {tabUnread && (
+                              <span
+                                className="tab-unread-badge"
+                                data-testid={`tab-unread-${tab.id}`}
+                                aria-label={`${label} has unread agent activity`}
+                                title="Unread agent activity"
+                              />
+                            )}
                             {/* Git branches (#41, HITL rework 2026-08-27):
                                 ONE per panel of this tab — a split shows as
                                 many as its splits — and the FOCUSED panel's
@@ -4713,6 +5373,17 @@ export function WorkspaceShell() {
                         statuses={statuses}
                         statusEnabled={settings.agentStatusEnabled}
                         restartToken={restartTokens[tab.id] ?? 0}
+                        // Unread ring (#56): viewed = the focused pane of the
+                        // ACTIVE tab of the ACTIVE workspace — exactly this
+                        // surface's own two props.
+                        isPanelUnread={(panelId) =>
+                          unreadVisible(
+                            unread,
+                            panelId,
+                            statuses[panelId],
+                            isActive && activePanelOf(state, ws.id) === panelId,
+                          )
+                        }
                       />
                     </div>
                   ))}
@@ -4989,7 +5660,22 @@ export function WorkspaceShell() {
           // time-guarded against the opening gesture.
           onClick={() => setMenu(null)}
         >
-          {menu.wsPickerFor != null ? (
+          {menu.switcherFor != null ? (
+            /* View-switcher menu (#130, v2.0.0): one action — Rename. It
+                drives the same inline edit the double-click starts. */
+            <button
+              className="menu-item"
+              role="menuitem"
+              onClick={() => {
+                const view = menu.switcherFor as SidebarView
+                setMenu(null)
+                startSwitcherRename(view)
+              }}
+            >
+              <PencilIcon />
+              Rename
+            </button>
+          ) : menu.wsPickerFor != null ? (
             /* "Move to workspace ▸" picker (#106): swaps the menu's contents
                 IN PLACE — one button per OTHER workspace; picking one lands
                 the whole selected tab batch there (moveTabsToWorkspace keeps

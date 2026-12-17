@@ -59,14 +59,17 @@ vi.mock('@tauri-apps/plugin-opener', () => ({
 // Boundary: Tauri events. We capture the `config_fallback` handler so a test
 // can fire it and assert the UI surfaces a non-silent warning (Phase 18 / #19,
 // AC3), and the `pty_cwd` handler for the shell-announced cwd reports
-// (quickupdate 2026-09-13, the Windows live-folder fix). Other events are not
-// used by WorkspaceShell today.
+// (quickupdate 2026-09-13, the Windows live-folder fix). `emit` is the
+// Livebar feed's outbound half (v2.0.0 / #181–#183): the shell pushes raw
+// row data to the livebar window; the mock records the emissions so tests
+// can assert what went out.
 let configFallbackHandler:
   | ((e: { payload: { message: string } }) => void)
   | null = null
 let ptyCwdHandler:
   | ((e: { payload: { id: number; cwd: string } }) => void)
   | null = null
+const emitMock = vi.fn()
 vi.mock('@tauri-apps/api/event', () => ({
   listen: (
     name: string,
@@ -77,6 +80,7 @@ vi.mock('@tauri-apps/api/event', () => ({
       ptyCwdHandler = handler as unknown as typeof ptyCwdHandler
     return Promise.resolve(() => {})
   },
+  emit: (...args: unknown[]) => Promise.resolve(emitMock(...args)),
 }))
 
 // Boundary: native window controls. `closeRequested` captures the handler
@@ -119,6 +123,8 @@ vi.mock('./TerminalSurface', () => ({
     restartToken?: number
     onOpened?: (id: number) => void
     onUserInput?: () => void
+    // The OSC completion stand-in — #152's test fires it per pane.
+    onCompletion?: () => void
   }) => {
     // Mirror the real surface's architecture: xterm's onData handler is
     // registered ONCE at mount, so keystrokes forever arrive through the
@@ -126,8 +132,10 @@ vi.mock('./TerminalSurface', () => ({
     // way — a fresh-render call here would silently skip the stale-closure
     // class of bugs the regression test exists to catch.
     const userInputRef = useRef<(() => void) | null>(null)
+    const completionRef = useRef<(() => void) | null>(null)
     useEffect(() => {
       userInputRef.current = props.onUserInput ?? null
+      completionRef.current = props.onCompletion ?? null
       if (surfacesReportHandles) props.onOpened?.(42)
     }, [])
     return (
@@ -140,6 +148,8 @@ vi.mock('./TerminalSurface', () => ({
         data-restart-token={props.restartToken ?? 0}
         // Stand-in for "the user typed in this terminal" (xterm onData).
         onKeyDown={() => userInputRef.current?.()}
+        // Stand-in for "the agent finished in this pane" (OSC completion).
+        onDoubleClick={() => completionRef.current?.()}
       />
     )
   },
@@ -5771,5 +5781,158 @@ describe('folder lines of a split tab (#121)', () => {
       (el) => el.textContent,
     )
     expect(folders).toEqual(['repo', 'srv'])
+  })
+})
+
+// --- Agents View row follows the viewed panel (#152, round 3) ----------------
+//
+// The viewed panel's own Agents View row wears `is-active` — the SAME
+// `viewedPanelId` (focused pane of the active tab of the active workspace)
+// that highlights the active tab and pane. The highlight must MOVE when the
+// viewed panel moves — the test drives it through the row jumps (the view's
+// own click-through). NOT through pane clicks: a pane click ACKNOWLEDGES a
+// wait (the machine's focus rule), and with no CLI presence the row then
+// legitimately drops — the jump keeps both rows alive.
+// Rows only exist for panels with a live signal, so the test fires a
+// completion into both panes through the TerminalSurface mock's
+// onCompletion stand-in (a double click = "the agent finished here").
+describe('Agents View row follows the viewed panel (#152)', () => {
+  const seedSplitWithPlacement = () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_settings')
+        return Promise.resolve({ agentsViewPlacement: 'separate' })
+      if (cmd === 'load_workspaces')
+        return Promise.resolve({
+          workspaces: [
+            {
+              id: 'ws-1',
+              name: 'alpha',
+              panels: [
+                { id: 'p-1', workingDirectory: '/repo' },
+                { id: 'p-2', workingDirectory: '/srv' },
+              ],
+              tabs: [
+                {
+                  id: 't-1',
+                  name: 'main',
+                  layout: {
+                    kind: 'split',
+                    id: 's-1',
+                    orientation: 'horizontal',
+                    ratio: 0.5,
+                    first: { kind: 'leaf', id: 'p-1' },
+                    second: { kind: 'leaf', id: 'p-2' },
+                  },
+                },
+              ],
+            },
+          ],
+        })
+      return Promise.resolve(undefined)
+    })
+  }
+
+  it('marks the viewed panel row with is-active and moves it on jump', async () => {
+    seedSplitWithPlacement()
+    render(<WorkspaceShell />)
+    const panel = await screen.findByTestId('panel-ws-1')
+    const surfaces = within(panel).getAllByTestId('terminal-surface')
+    expect(surfaces).toHaveLength(2)
+
+    // Both panes finish a task — both rows appear (OSC-evidence membership).
+    fireEvent.doubleClick(surfaces[0])
+    fireEvent.doubleClick(surfaces[1])
+    // The rows live in the separate Agents view — switch to it, then wait
+    // for them (the reconcile runs on the statuses change).
+    fireEvent.click(screen.getByTestId('view-tab-agents'))
+    await screen.findByTestId('agents-view-row-p-1')
+    await screen.findByTestId('agents-view-row-p-2')
+
+    // p-1 is the viewed pane (first leaf of the active tab) — its row only.
+    expect(screen.getByTestId('agents-view-row-p-1').className).toContain('is-active')
+    expect(screen.getByTestId('agents-view-row-p-2').className).not.toContain('is-active')
+
+    // Jump to p-2 by clicking ITS row: the highlight follows the viewed
+    // panel. (The jump clears p-2's unread mark but NOT its status machine —
+    // acknowledging a wait is the pane click's job — so both rows survive.)
+    fireEvent.click(screen.getByTestId('agents-view-row-p-2'))
+    await waitFor(() =>
+      expect(screen.getByTestId('agents-view-row-p-2').className).toContain('is-active'),
+    )
+    expect(screen.getByTestId('agents-view-row-p-1').className).not.toContain('is-active')
+
+    // Jump back to p-1 the same way: the highlight follows again.
+    fireEvent.click(screen.getByTestId('agents-view-row-p-1'))
+    await waitFor(() =>
+      expect(screen.getByTestId('agents-view-row-p-1').className).toContain('is-active'),
+    )
+    expect(screen.getByTestId('agents-view-row-p-2').className).not.toContain('is-active')
+  })
+})
+
+// --- Sidebar switcher follows the agents placement (#152, PO round 4) --------
+//
+// The switcher is an OPT-IN affordance: placement "off" (the default) renders
+// NO nav at all — not even the [Local] tab — so the sidebar matches the
+// pre-v2.0.0 app. "docked" shows [Local] alone; "separate" adds [Agents]
+// (#135). And a placement flip can strand sidebarView on 'agents' (tab
+// clicked while "separate", then the setting changes) — the clamp effect
+// walks it back to Local, or the sidebar would render neither view: no
+// workspace list, no agents view, a blank rail.
+describe('sidebar switcher follows the agents placement (#152 round 4)', () => {
+  const seedPlacement = (agentsViewPlacement: string) => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_workspaces')
+        return Promise.resolve({ workspaces: [{ id: 'ws-1', name: 'alpha' }] })
+      if (cmd === 'load_settings') return Promise.resolve({ agentsViewPlacement })
+      return Promise.resolve(undefined)
+    })
+  }
+
+  it('placement off renders NO switcher nav — the sidebar is unchanged', async () => {
+    seedPlacement('off')
+    render(<WorkspaceShell />)
+    await screen.findByText('alpha', { selector: '.workspace-name' })
+
+    expect(screen.queryByTestId('view-switcher')).toBeNull()
+    expect(screen.queryByTestId('view-tab-local')).toBeNull()
+    expect(screen.queryByTestId('view-tab-agents')).toBeNull()
+    // The workspace list itself renders as always — nothing else moved.
+    expect(screen.getByTestId('workspace-row-ws-1')).toBeInTheDocument()
+  })
+
+  it('docked shows the switcher with [Local] alone (no Agents tab)', async () => {
+    seedPlacement('docked')
+    render(<WorkspaceShell />)
+    await screen.findByText('alpha', { selector: '.workspace-name' })
+
+    expect(screen.getByTestId('view-switcher')).toBeInTheDocument()
+    expect(screen.getByTestId('view-tab-local')).toBeInTheDocument()
+    expect(screen.queryByTestId('view-tab-agents')).toBeNull()
+  })
+
+  it('flipping separate → docked in Settings un-strands the Agents view', async () => {
+    seedPlacement('separate')
+    render(<WorkspaceShell />)
+    await screen.findByText('alpha', { selector: '.workspace-name' })
+
+    // Both tabs in "separate"; the Agents tab switches the view.
+    expect(screen.getByTestId('view-tab-agents')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('view-tab-agents'))
+    expect(await screen.findByTestId('agents-view')).toBeInTheDocument()
+
+    // The PO flips the placement through Settings: the [Agents] tab must go,
+    // AND the stranded sidebarView must clamp back to Local — the plain
+    // workspace list returns (without the clamp neither view would render).
+    fireEvent.click(screen.getByRole('button', { name: /^settings$/i }))
+    fireEvent.click(await screen.findByTestId('agents-placement-picker'))
+    fireEvent.click(await screen.findByTestId('agents-placement-docked'))
+
+    await waitFor(() =>
+      expect(screen.queryByTestId('view-tab-agents')).toBeNull(),
+    )
+    expect(screen.getByTestId('view-tab-local')).toBeInTheDocument()
+    expect(screen.getByTestId('workspace-row-ws-1')).toBeInTheDocument()
+    expect(screen.queryByTestId('agents-view')).toBeNull()
   })
 })

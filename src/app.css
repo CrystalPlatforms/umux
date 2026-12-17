@@ -358,6 +358,439 @@ body {
 
 /* ---- Workspace list ------------------------------------------------------ */
 
+/* View switcher (issue 130, v2.0.0): the [Local][Agents] tab row between the
+   app chrome and the sidebar body. The tabs split the strip evenly — each
+   takes exactly half of it at ANY sidebar width (flex-basis zero, so no
+   hardcoded pixels; PO 2026-12-14, issue 151). The active tab carries the accent
+   underline like the terminal tab bar's active edge. */
+.view-switcher {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 4px 8px 0;
+  border-bottom: 1px solid var(--border-soft);
+  flex: 0 0 auto;
+}
+
+.view-tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  padding: 4px 10px 6px;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  cursor: pointer;
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  transition: background 0.1s ease, color 0.1s ease;
+}
+
+.view-tab:hover {
+  background: var(--bg-sidebar-hover);
+  color: var(--text);
+}
+
+.view-tab:active {
+  transform: scale(var(--press-scale));
+}
+
+/* The active tab's accent underline sits ON the strip's bottom border — the
+   same visual language as the terminal tabs' top strip (#70). */
+.view-tab.is-active {
+  color: var(--text);
+}
+
+.view-tab.is-active::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+.view-tab-label {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Inline label rename (issue 130): a slim input inside the tab, sized to the
+   strip. Text stays selectable. */
+.switcher-rename {
+  height: 20px;
+  padding: 0 6px;
+  font-size: var(--text-xs);
+  min-width: 0;
+  width: 76px;
+}
+
+/* Full-height sidebar views behind the non-Local switcher tabs (issue 130). */
+.sidebar-view {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+}
+
+/* ---- Agents View (v2.0.0 / issues 128, 129, 135) --------------------------
+   Docked section at the bottom of the Local view (placement "docked") and
+   the full view behind the [Agents] switcher tab (placement "separate").
+   Both render the same rows; an empty view is just its header/container —
+   no EmptyState anywhere. */
+
+.agents-dock {
+  flex: 0 0 auto;
+  position: relative;
+  border-top: 1px solid var(--border-soft);
+  display: flex;
+  flex-direction: column;
+}
+
+/* The vertical split handle: the section's top edge, row-resize cursor. */
+.agents-dock-resizer {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  cursor: row-resize;
+  z-index: 5;
+  touch-action: none;
+}
+
+.agents-dock-resizer:hover,
+.agents-dock.is-resizing .agents-dock-resizer {
+  background: var(--accent-line);
+  opacity: 0.6;
+}
+
+/* While the split is dragged, the whole shell signals the gesture (the
+   sidebar's col-resize twin). */
+.shell .agents-dock.is-resizing {
+  cursor: row-resize;
+  user-select: none;
+}
+
+/* The collapsed dark header. A real button so a click toggles the rows
+   (chevron + count appear only while agents run); empty = this line alone. */
+.agents-header {
+  appearance: none;
+  border: none;
+  background: var(--bg-sidebar-active);
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  cursor: pointer;
+  transition: background 0.1s ease, color 0.1s ease;
+}
+
+.agents-header:hover {
+  background: var(--bg-sidebar-hover);
+  color: var(--text);
+}
+
+.agents-header:active {
+  transform: scale(var(--press-scale));
+}
+
+.agents-header__title {
+  flex: 0 0 auto;
+}
+
+.agents-header__count {
+  font-weight: 400;
+  color: var(--text);
+}
+
+.agents-header__chevron {
+  width: 12px;
+  height: 12px;
+  margin-left: auto;
+  transition: transform 0.15s ease;
+}
+
+.agents-header__chevron.is-open {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agents-header__chevron {
+    transition: none;
+  }
+}
+
+/* The split's resizable rows body — the persisted height lands here. */
+.agents-dock-body {
+  overflow-y: auto;
+  border-top: 1px solid var(--border-soft);
+}
+
+/* Rows: chip + (workspace) + tab + folder, one per agent panel, newest
+   signal first (the model's order). Whole row clicks jump (F2's navigator). */
+.agents-rows {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+}
+
+.agents-row {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border-bottom: 1px solid transparent;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.1s ease, color 0.1s ease;
+}
+
+.agents-row:hover {
+  background: var(--bg-sidebar-hover);
+  color: var(--text);
+}
+
+.agents-row:active {
+  transform: scale(var(--press-scale));
+}
+
+/* The unread underline (issue 56's rule): the whole row carries a line
+   while its panel needs attention and nobody has viewed it — gone after
+   the jump clears the marker. */
+.agents-row.is-unread {
+  border-bottom-color: var(--accent);
+}
+
+/* 152: the row of the panel being VIEWED right now — the shell's
+   viewedPanelId (the focused pane of the active tab of the active
+   workspace), the same state that highlights the active tab and pane.
+   Hover's stronger sibling (--bg-sidebar-active): the marker stays put
+   while you sweep the list, and hovering it adds only the cursor feedback.
+   Declared AFTER the hover rules so the active wash wins on equal
+   specificity. */
+.agents-row.is-active {
+  background: var(--bg-sidebar-active);
+  color: var(--text);
+}
+
+.agents-row__workspace {
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 1 auto;
+  /* Same field as the livebar row's workspace cell: its first 7 characters
+     stay visible before the ellipsis ever kicks in (153, kept consistent
+     across both surfaces). */
+  min-width: 7ch;
+}
+
+.agents-row__tab {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 1 auto;
+}
+
+.agents-row__folder {
+  margin-left: auto;
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 1 auto;
+}
+
+/* The separate view: the rows render full-height, nothing else. */
+.agents-separate {
+  display: flex;
+  flex-direction: column;
+}
+
+.agents-separate .agents-rows {
+  flex: 1;
+}
+
+/* Row affordances in the separate view (issue 152, PO 2026-12-14): the SAME
+   hover wash, text brightening and press feedback the docked list's rows
+   carry — spelled out for THIS list so the two placements can never drift
+   apart, whatever lands in the stylesheet later. */
+.agents-separate .agents-row:hover {
+  background: var(--bg-sidebar-hover);
+  color: var(--text);
+}
+
+.agents-separate .agents-row:active {
+  transform: scale(var(--press-scale));
+}
+
+/* 152 spelled out for the separate view too, per that block's own rule:
+   the viewed panel's row carries the same active wash here. */
+.agents-separate .agents-row.is-active {
+  background: var(--bg-sidebar-active);
+  color: var(--text);
+}
+
+/* ---- Livebar configurator (v2.0.0 / issue 154) ----------------------------
+   The drag&drop segment list + the add-pool + the live preview row, inside
+   the Settings dialog. One config drives the panel rows, the tray menu
+   labels and this preview (the shared renderer renders all three). */
+
+.livebar-configurator {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+
+.livebar-config-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  /* The live insertion line anchors here (issue 154): same pattern as
+     .workspace-list. */
+  position: relative;
+}
+
+.livebar-config-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-sidebar);
+  color: var(--text);
+  font-size: var(--text-sm);
+  cursor: grab;
+  touch-action: none;
+}
+
+/* The dragged segment's carrier dims exactly like a dragged sidebar row
+   (issue 154): the ghost pill carries the label, the row shows the vacancy. */
+.livebar-config-item.is-dragged {
+  opacity: 0.4;
+}
+
+.livebar-config-grip {
+  color: var(--text-faint);
+  letter-spacing: -2px;
+  flex: 0 0 auto;
+}
+
+.livebar-config-name {
+  flex: 1 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.livebar-config-remove {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+}
+
+.livebar-config-remove svg {
+  width: 11px;
+  height: 11px;
+}
+
+.livebar-config-remove:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.livebar-pool {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.livebar-pool-chip {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.1s ease, color 0.1s ease;
+}
+
+.livebar-pool-chip:hover {
+  background: var(--bg-sidebar-hover);
+  color: var(--text);
+}
+
+.livebar-pool-chip:active {
+  transform: scale(var(--press-scale));
+}
+
+/* The preview row: the panel's own rendering shape, at settings scale. The
+   terminal-dark background is the livebar page's own — the token here
+   mirrors it (the dependency-free page carries an inline palette). */
+.livebar-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  border-bottom: 2px solid transparent;
+  font-size: var(--text-xs);
+  color: var(--text-dim);
+  overflow: hidden;
+}
+
+.livebar-preview-cell {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.livebar-preview-cell--agent-status {
+  color: var(--text-soft);
+  font-weight: 600;
+}
+
+.livebar-preview-cell--workspace {
+  color: var(--text);
+}
+
+.livebar-preview-cell--time-running {
+  margin-left: auto;
+  flex: none;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
 .workspace-list {
   list-style: none;
   margin: 0;
@@ -366,6 +799,62 @@ body {
   overflow-y: auto;
   /* Anchor for the live drag-insertion line (round 3). */
   position: relative;
+}
+
+/* ---- Local in the docked-split mode (152, PO HITL fix) --------------------
+   With the Agents View docked at the bottom, the Local list above it wears
+   the Agents section's design so the two stacked sections read as ONE
+   surface: the same dark header bar (the markup reuses .agents-header — the
+   is-static twin below), the same 4px list padding, the same row rhythm —
+   8px gaps, the 12px type ramp, no extra row margin — and the same spring
+   press feedback. Only the shared field changes: the two-line rows, folder
+   lines, badges, rail, drag & drop and menus all keep their own structure.
+   Placement off/separate never mount this class, so their sidebar stays
+   byte-identical to the pre-v2.0.0 list. The number above is written
+   WITHOUT the hash on purpose: the token test reads this file as raw text
+   and a 3-digit hash parses as a hex color (the 121 precedent). */
+.workspace-list.is-agents-styled {
+  padding: 4px;
+}
+
+.workspace-list.is-agents-styled .workspace-row {
+  gap: 8px;
+  margin-bottom: 0;
+  font-size: var(--text-xs);
+}
+
+.workspace-list.is-agents-styled .workspace-name {
+  font-size: var(--text-xs);
+}
+
+.workspace-list.is-agents-styled .row-name-line {
+  gap: 8px;
+}
+
+.workspace-list.is-agents-styled .workspace-folder-line {
+  gap: 8px;
+}
+
+.workspace-list.is-agents-styled .workspace-row:active {
+  transform: scale(var(--press-scale));
+}
+
+/* The docked Local header: the AGENTS bar's static twin heading the
+   workspace list. The base class supplies the dark field, the tracked
+   uppercase title and the padding 1:1; these overrides only strip the
+   pointer affordances — the list never collapses, so no cursor, no hover
+   wash, no press squeeze. */
+.agents-header.is-static {
+  cursor: default;
+}
+
+.agents-header.is-static:hover {
+  background: var(--bg-sidebar-active);
+  color: var(--text-dim);
+}
+
+.agents-header.is-static:active {
+  transform: none;
 }
 
 /* ---- Boot skeletons (quickupdate 2026-11-18) ------------------------------
@@ -982,6 +1471,28 @@ body.is-dragging * {
   flex-shrink: 0;
 }
 
+/* Unread badges (#56, v2.0.0): a small accent dot marking unread agent
+   activity — after a tab's name, and on the workspace row's name line.
+   A badge, deliberately NOT a status chip: the chips stay in their own
+   block on the row (#37 rule), these only say "something you have not
+   seen happened here". */
+.tab-unread-badge,
+.row-unread-badge {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.tab-unread-badge {
+  margin-left: 2px;
+}
+
+.row-unread-badge {
+  margin-left: 6px;
+}
+
 /* Inline rename input inside a tab (double-click or the tab menu): a slim
    variant of .text-input sized to the tab, so the bar does not jump. The
    one selectable element in the bar — its text must stay editable. */
@@ -1063,6 +1574,17 @@ body.is-dragging * {
 .panel-surfaces .surface.is-active {
   outline: 2px solid var(--accent-line);
   outline-offset: -2px;
+}
+
+/* Unread ring (#56, v2.0.0): a panel that entered needs-attention while
+   nobody viewed it wears a dashed ring — visually distinct from the solid
+   focus ring, gone the moment the panel is viewed. Dashed + a soft glow so
+   an ACTIVE pane that somehow carries a stale mark still reads "attention",
+   not "focused". */
+.panel-surfaces .surface.is-unread {
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+  box-shadow: inset 0 0 18px rgba(106, 160, 255, 0.12);
 }
 
 .panel-surfaces .surface > :first-child {
