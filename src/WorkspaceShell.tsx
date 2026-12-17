@@ -148,6 +148,9 @@ import type { ImportPreview, ImportPreviewGroup } from './importWizard'
 import { coerceSettings, defaultSettings, type Settings } from './settings'
 // #139 (v2.1.0): the accent setting paints the root custom properties.
 import { applyAccentVars } from './accent'
+// v2.1.0 UX polish: mount-through-exit for the menus, dropdowns and modals
+// (the `.is-closing` hold), with the content frozen for the value-driven ones.
+import { usePopPresence, usePopShown } from './popPresence'
 import {
   detectShells,
   newTabArrowVisible,
@@ -608,12 +611,20 @@ export function WorkspaceShell() {
   // Header "+" dropdown (round 2, Adam): ONE button unfolds the choice of
   // what to create — a workspace or a group — instead of two sibling icons.
   const [createMenuOpen, setCreateMenuOpen] = useState(false)
+  // The "+" dropdown plays its exit animation through the popPresence hold
+  // (v2.1.0 UX polish).
+  const createMenuPop = usePopPresence(createMenuOpen)
   const createMenuRef = useRef<HTMLDivElement | null>(null)
   // Tab rename (#37 follow-up): which TAB is being renamed inline (double
   // click or the tab menu) and the draft name.
   const [editingTab, setEditingTab] = useState<{ wsId: string; tabId: string } | null>(null)
   const [editTabName, setEditTabName] = useState('')
   const [menu, setMenu] = useState<MenuState>(null)
+  // The context menu's popPresence hold (v2.1.0 UX polish): `menu` is already
+  // null while the exit animation plays, so the element renders the frozen
+  // last value (`menuRender`) — same content, fading out.
+  const menuPop = usePopShown<MenuState>(menu, (m) => m == null)
+  const menuRender = menuPop.shown
   // Tab fullscreen (2026-09-08): the workspace+tab whose terminal currently
   // owns the WHOLE shell — sidebar and tab bars are hidden (CSS
   // .is-tab-fullscreen), only the active panel's surface shows. ESC exits;
@@ -1363,6 +1374,9 @@ export function WorkspaceShell() {
     if (settings.agentsViewPlacement !== 'separate') setSidebarView('local')
   }, [settings.agentsViewPlacement])
   const [settingsOpen, setSettingsOpen] = useState(false)
+  // The Settings dialog plays its exit animation through the popPresence
+  // hold (v2.1.0 UX polish); the flag rides the `closing` prop.
+  const settingsPop = usePopPresence(settingsOpen)
   // The installed app version (#107 / story 16): read ONCE through the
   // app's own version API and handed to the Settings dialog's updater row.
   // null = not resolved yet (or the API refused) — the row then renders
@@ -1426,6 +1440,10 @@ export function WorkspaceShell() {
   // Set when a stop is requested while live sessions exist: the dialog
   // names the count, confirming proceeds, cancelling does nothing.
   const [storestationStopConfirm, setStorestationStopConfirm] = useState<number | null>(null)
+  // The stop confirmation's popPresence hold (v2.1.0 UX polish); the frozen
+  // count keeps the wording steady through the fade.
+  const stopConfirmPop = usePopShown(storestationStopConfirm, (c) => c == null)
+  const stopConfirmRender = stopConfirmPop.shown
 
   // --- umux Core (Always-On device, v1.7.5 phase 2 / #94) ---------------------
   //
@@ -1640,6 +1658,10 @@ export function WorkspaceShell() {
     key: string
     ports: number[] | null
   } | null>(null)
+  // The tooltip's popPresence hold (v2.1.0 UX polish): the last answered tip
+  // stays visible through its `.is-closing` fade.
+  const portsTipPop = usePopShown(portsTip, (t) => t == null || t.ports === null)
+  const portsTipRender = portsTipPop.shown
   const portsSeq = useRef(0)
   const portsCloseTimer = useRef<number | null>(null)
   // The live context menu element, when one is rendered — the tooltip reads
@@ -1961,6 +1983,9 @@ export function WorkspaceShell() {
   // Apply = done, straight back to the app; the imported rows in the
   // sidebar are the confirmation).
   const [wizardOpen, setWizardOpen] = useState(false)
+  // The import/export wizard plays its exit animation through the
+  // popPresence hold (v2.1.0 UX polish); the flag rides the `closing` prop.
+  const wizardPop = usePopPresence(wizardOpen)
   const readWizardSources = () =>
     invoke<{ config: string | null; session: string | null }>('read_cmux_import_sources')
   const applyWizardState = (planned: WorkspaceState) => {
@@ -2222,6 +2247,17 @@ export function WorkspaceShell() {
   // the Settings default on restart). A tab without a shell follows the
   // Settings default.
   const [shellMenuWsId, setShellMenuWsId] = useState<string | null>(null)
+  // The per-row shell dropdown's popPresence hold (v2.1.0 UX polish): the
+  // menus render inside the workspace map, so the hold rides an id — the
+  // closing row keeps its id (frozen) while the animation plays.
+  const shellMenuLastIdRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (shellMenuWsId != null) shellMenuLastIdRef.current = shellMenuWsId
+  }, [shellMenuWsId])
+  const shellMenuPop = usePopPresence(shellMenuWsId != null)
+  const shellMenuRenderId = shellMenuPop.mounted
+    ? (shellMenuWsId ?? shellMenuLastIdRef.current)
+    : null
   // Viewport coordinates for the open menu: the tab bar has overflow-x: auto
   // (scrollable tab lists), which CLIPS anything dropping below it — an
   // absolutely-positioned dropdown inside the bar is invisible (HITL round
@@ -3192,6 +3228,11 @@ export function WorkspaceShell() {
     | { kind: 'batch-tab-close'; workspaceId: string; tabIds: string[]; busyCount: number }
     | null
   const [pendingClose, setPendingClose] = useState<PendingClose>(null)
+  // The shared confirm dialogs play their exit animations through the
+  // popPresence holds (v2.1.0 UX polish); the frozen values keep the titles
+  // and messages stable through the fade.
+  const pendingClosePop = usePopShown<PendingClose>(pendingClose, (p) => p == null)
+  const pendingCloseShown = pendingClosePop.shown
 
   /// Perform the actual per-panel close (post-confirmation or idle shortcut).
   const doClosePanel = (id: string, panelId: string) => {
@@ -3335,6 +3376,8 @@ export function WorkspaceShell() {
   const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(
     null,
   )
+  const pendingDeletePop = usePopShown(pendingDelete, (p) => p == null)
+  const pendingDeleteShown = pendingDeletePop.shown
   const confirmPendingDelete = () => {
     const pd = pendingDelete
     setPendingDelete(null)
@@ -3351,6 +3394,8 @@ export function WorkspaceShell() {
     workspaceCount: number
     busyCount: number
   } | null>(null)
+  const pendingDeleteGroupPop = usePopShown(pendingDeleteGroup, (p) => p == null)
+  const pendingDeleteGroupShown = pendingDeleteGroupPop.shown
 
   // A BATCH delete waiting on the same shared confirmation (#53): the whole
   // selection's ids, the total affected workspace count (subtrees deduped)
@@ -3360,6 +3405,8 @@ export function WorkspaceShell() {
     workspaceCount: number
     busyCount: number
   } | null>(null)
+  const pendingBatchDeletePop = usePopShown(pendingBatchDelete, (p) => p == null)
+  const pendingBatchDeleteShown = pendingBatchDeletePop.shown
 
   // Dragging a divider (story 18) updates state live (cheap, in-memory) while
   // the final ratio is persisted once, on pointer-up — one config write per
@@ -4049,8 +4096,11 @@ export function WorkspaceShell() {
                 >
                   <IconPlus />
                 </button>
-                {createMenuOpen && (
-                  <div className="create-dropdown" role="menu">
+                {createMenuPop.mounted && (
+                  <div
+                    className={`create-dropdown${createMenuPop.closing ? ' is-closing' : ''}`}
+                    role="menu"
+                  >
                     <button
                       className="menu-item"
                       role="menuitem"
@@ -5115,9 +5165,9 @@ export function WorkspaceShell() {
                       >
                         <IconChevronDown />
                       </button>
-                      {shellMenuWsId === ws.id && (
+                      {ws.id === shellMenuRenderId && (
                         <div
-                          className="create-dropdown tab-shell-dropdown"
+                          className={`create-dropdown tab-shell-dropdown${shellMenuPop.closing ? ' is-closing' : ''}`}
                           role="menu"
                           data-testid="new-tab-shell-menu"
                           style={{ top: shellMenuPos.top, left: shellMenuPos.left }}
@@ -5231,8 +5281,9 @@ export function WorkspaceShell() {
         </div>
       </main>
 
-      {settingsOpen && (
+      {settingsPop.mounted && (
         <SettingsDialog
+          closing={settingsPop.closing}
           settings={settings}
           onChange={applySettings}
           onClose={() => setSettingsOpen(false)}
@@ -5285,9 +5336,9 @@ export function WorkspaceShell() {
       {/* Storestation stop confirmation (#86): stopping the daemon kills
           every session it owns — when any exist, the stop is CONFIRMED and
           names the count. Cancel does nothing. */}
-      {storestationStopConfirm != null && (
+      {stopConfirmRender != null && (
         <div
-          className="modal-overlay"
+          className={`modal-overlay${stopConfirmPop.closing ? ' is-closing' : ''}`}
           role="dialog"
           aria-modal="true"
           aria-label="Stop umux Storestation"
@@ -5299,9 +5350,9 @@ export function WorkspaceShell() {
               <span className="modal-card__title">Stop umux Storestation?</span>
             </div>
             <div className="modal-card__message">
-              {storestationStopConfirm === 1
+              {stopConfirmRender === 1
                 ? '1 session is still running. Stopping the daemon closes it and every terminal in it.'
-                : `${storestationStopConfirm} sessions are still running. Stopping the daemon closes them and every terminal in them.`}
+                : `${stopConfirmRender} sessions are still running. Stopping the daemon closes them and every terminal in them.`}
             </div>
             <div className="modal-card__actions">
               <button
@@ -5376,8 +5427,9 @@ export function WorkspaceShell() {
           the app behind it, so the preview cannot race the live tree. Apply
           persists AND closes Settings (applyWizardState), so both dialogs
           leave together. */}
-      {wizardOpen && wizardKind === 'cmux' && (
+      {wizardPop.mounted && wizardKind === 'cmux' && (
         <ImportWizard
+          closing={wizardPop.closing}
           source={cmuxImportSource({
             liveState: stateRef.current,
             onReadSources: readWizardSources,
@@ -5391,8 +5443,9 @@ export function WorkspaceShell() {
           (#158's read_herdr_import_sources — { session: string | null });
           Apply persists exactly the previewed state and closes Settings
           beside the wizard, the cmux mount's twin. */}
-      {wizardOpen && wizardKind === 'herdr' && (
+      {wizardPop.mounted && wizardKind === 'herdr' && (
         <ImportWizard
+          closing={wizardPop.closing}
           source={herdrImportSource({
             liveState: stateRef.current,
             onReadSources: () =>
@@ -5402,34 +5455,36 @@ export function WorkspaceShell() {
           })}
         />
       )}
-      {wizardOpen &&
+      {wizardPop.mounted &&
         (wizardKind === 'transfer-import' || wizardKind === 'transfer-export') && (
           <ImportWizard
+            closing={wizardPop.closing}
             source={transferWizardSource(
               wizardKind === 'transfer-import' ? 'import' : 'export',
             )}
           />
         )}
 
-      {pendingClose != null && (
+      {pendingCloseShown != null && (
         <CloseConfirmDialog
+          closing={pendingClosePop.closing}
           title={
-            pendingClose.kind === 'panel'
+            pendingCloseShown.kind === 'panel'
               ? 'Close this panel?'
-              : pendingClose.kind === 'tab'
+              : pendingCloseShown.kind === 'tab'
                 ? 'Close this tab?'
-                : pendingClose.kind === 'batch-tab-close'
-                  ? `Close ${pendingClose.tabIds.length} tabs?`
-                  : `Close ${pendingClose.workspaceIds.length} workspaces?`
+                : pendingCloseShown.kind === 'batch-tab-close'
+                  ? `Close ${pendingCloseShown.tabIds.length} tabs?`
+                  : `Close ${pendingCloseShown.workspaceIds.length} workspaces?`
           }
           message={
-            pendingClose.kind === 'panel'
-              ? `Panel ${pendingClose.label} has a running process. Closing it now will terminate that process.`
-              : pendingClose.kind === 'tab'
-                ? `${pendingClose.busyCount} panel${pendingClose.busyCount === 1 ? '' : 's'} in tab ${pendingClose.label} ha${pendingClose.busyCount === 1 ? 's' : 've'} a running process. Closing it now will terminate ${pendingClose.busyCount === 1 ? 'it' : 'them'}.`
-                : pendingClose.kind === 'batch-tab-close'
-                  ? `${pendingClose.busyCount} panel${pendingClose.busyCount === 1 ? '' : 's'} in the selected tabs ha${pendingClose.busyCount === 1 ? 's' : 've'} a running process. Closing them now will terminate ${pendingClose.busyCount === 1 ? 'it' : 'them'}.`
-                  : `${pendingClose.busyCount} panel${pendingClose.busyCount === 1 ? '' : 's'} in the selected workspaces ha${pendingClose.busyCount === 1 ? 's' : 've'} a running process. Closing them now will terminate ${pendingClose.busyCount === 1 ? 'it' : 'them'}.`
+            pendingCloseShown.kind === 'panel'
+              ? `Panel ${pendingCloseShown.label} has a running process. Closing it now will terminate that process.`
+              : pendingCloseShown.kind === 'tab'
+                ? `${pendingCloseShown.busyCount} panel${pendingCloseShown.busyCount === 1 ? '' : 's'} in tab ${pendingCloseShown.label} ha${pendingCloseShown.busyCount === 1 ? 's' : 've'} a running process. Closing it now will terminate ${pendingCloseShown.busyCount === 1 ? 'it' : 'them'}.`
+                : pendingCloseShown.kind === 'batch-tab-close'
+                  ? `${pendingCloseShown.busyCount} panel${pendingCloseShown.busyCount === 1 ? '' : 's'} in the selected tabs ha${pendingCloseShown.busyCount === 1 ? 's' : 've'} a running process. Closing them now will terminate ${pendingCloseShown.busyCount === 1 ? 'it' : 'them'}.`
+                  : `${pendingCloseShown.busyCount} panel${pendingCloseShown.busyCount === 1 ? '' : 's'} in the selected workspaces ha${pendingCloseShown.busyCount === 1 ? 's' : 've'} a running process. Closing them now will terminate ${pendingCloseShown.busyCount === 1 ? 'it' : 'them'}.`
           }
           confirmLabel="Close anyway"
           onConfirm={confirmPendingClose}
@@ -5437,10 +5492,11 @@ export function WorkspaceShell() {
         />
       )}
 
-      {pendingDelete != null && (
+      {pendingDeleteShown != null && (
         <CloseConfirmDialog
+          closing={pendingDeletePop.closing}
           title="Delete this workspace?"
-          message={`Delete "${pendingDelete.name}" and close its panels? Its saved layout and settings for these panels are removed. This cannot be undone.`}
+          message={`Delete "${pendingDeleteShown.name}" and close its panels? Its saved layout and settings for these panels are removed. This cannot be undone.`}
           confirmLabel="Delete"
           onConfirm={confirmPendingDelete}
           onCancel={() => setPendingDelete(null)}
@@ -5451,15 +5507,16 @@ export function WorkspaceShell() {
           group with EVERYTHING inside it. The message names how many
           workspaces are affected and warns when any has a live process —
           the same contract #53's batch actions will reuse. */}
-      {pendingDeleteGroup != null && (
+      {pendingDeleteGroupShown != null && (
         <CloseConfirmDialog
-          title={`Delete group "${pendingDeleteGroup.name}"?`}
-          message={`Delete "${pendingDeleteGroup.name}" with everything inside it? ${
-            pendingDeleteGroup.workspaceCount
-          } workspace${pendingDeleteGroup.workspaceCount === 1 ? '' : 's'} will be removed. This cannot be undone.${
-            pendingDeleteGroup.busyCount > 0
-              ? ` ${pendingDeleteGroup.busyCount} panel${
-                  pendingDeleteGroup.busyCount === 1 ? ' has' : 's have'
+          closing={pendingDeleteGroupPop.closing}
+          title={`Delete group "${pendingDeleteGroupShown.name}"?`}
+          message={`Delete "${pendingDeleteGroupShown.name}" with everything inside it? ${
+            pendingDeleteGroupShown.workspaceCount
+          } workspace${pendingDeleteGroupShown.workspaceCount === 1 ? '' : 's'} will be removed. This cannot be undone.${
+            pendingDeleteGroupShown.busyCount > 0
+              ? ` ${pendingDeleteGroupShown.busyCount} panel${
+                  pendingDeleteGroupShown.busyCount === 1 ? ' has' : 's have'
                 } a running process that will be terminated.`
               : ''
           }`}
@@ -5472,15 +5529,16 @@ export function WorkspaceShell() {
       {/* Batch delete confirmation (#53): ONE dialog for the whole
           selection — total affected workspaces (deduped subtrees) and the
           live-process warning, the same contract as the single/group delete. */}
-      {pendingBatchDelete != null && (
+      {pendingBatchDeleteShown != null && (
         <CloseConfirmDialog
-          title={`Delete ${pendingBatchDelete.workspaceCount} workspace${pendingBatchDelete.workspaceCount === 1 ? '' : 's'}?`}
+          closing={pendingBatchDeletePop.closing}
+          title={`Delete ${pendingBatchDeleteShown.workspaceCount} workspace${pendingBatchDeleteShown.workspaceCount === 1 ? '' : 's'}?`}
           message={`Delete the selection with everything inside it? ${
-            pendingBatchDelete.workspaceCount
-          } workspace${pendingBatchDelete.workspaceCount === 1 ? '' : 's'} will be removed. This cannot be undone.${
-            pendingBatchDelete.busyCount > 0
-              ? ` ${pendingBatchDelete.busyCount} panel${
-                  pendingBatchDelete.busyCount === 1 ? ' has' : 's have'
+            pendingBatchDeleteShown.workspaceCount
+          } workspace${pendingBatchDeleteShown.workspaceCount === 1 ? '' : 's'} will be removed. This cannot be undone.${
+            pendingBatchDeleteShown.busyCount > 0
+              ? ` ${pendingBatchDeleteShown.busyCount} panel${
+                  pendingBatchDeleteShown.busyCount === 1 ? ' has' : 's have'
                 } a running process that will be terminated.`
               : ''
           }`}
@@ -5490,16 +5548,16 @@ export function WorkspaceShell() {
         />
       )}
 
-      {menu && (
+      {menuRender != null && (
         <div
-          className="context-menu"
+          className={`context-menu${menuPop.closing ? ' is-closing' : ''}`}
           ref={menuRef}
           // Position: the pointer's coordinates, PULLED BACK inside the
           // viewport once the menu's real size is known (menuPos; the raw
           // coordinates render for the single pre-paint pass only).
           style={{
-            left: menuPos?.left ?? menu.x,
-            top: menuPos?.top ?? menu.y,
+            left: menuPos?.left ?? menuRender.x,
+            top: menuPos?.top ?? menuRender.y,
           }}
           role="menu"
           // Any click inside the menu (item or padding) closes it — the
@@ -5507,14 +5565,14 @@ export function WorkspaceShell() {
           // time-guarded against the opening gesture.
           onClick={() => setMenu(null)}
         >
-          {menu.switcherFor != null ? (
+          {menuRender.switcherFor != null ? (
             /* View-switcher menu (#130, v2.0.0): one action — Rename. It
                 drives the same inline edit the double-click starts. */
             <button
               className="menu-item"
               role="menuitem"
               onClick={() => {
-                const view = menu.switcherFor as SidebarView
+                const view = menuRender.switcherFor as SidebarView
                 setMenu(null)
                 startSwitcherRename(view)
               }}
@@ -5522,7 +5580,7 @@ export function WorkspaceShell() {
               <IconPencil />
               Rename
             </button>
-          ) : menu.wsPickerFor != null ? (
+          ) : menuRender.wsPickerFor != null ? (
             /* "Move to workspace ▸" picker (#106): swaps the menu's contents
                 IN PLACE — one button per OTHER workspace; picking one lands
                 the whole selected tab batch there (moveTabsToWorkspace keeps
@@ -5531,7 +5589,7 @@ export function WorkspaceShell() {
             <div className="menu-picker" onClick={(e) => e.stopPropagation()}>
               <div className="menu-picker-title">Move to workspace…</div>
               {state.workspaces
-                .filter((w) => w.id !== menu.wsPickerFor)
+                .filter((w) => w.id !== menuRender.wsPickerFor)
                 .map((w) => (
                   <button
                     key={w.id}
@@ -5546,7 +5604,7 @@ export function WorkspaceShell() {
                 <div className="menu-note">No other workspaces yet.</div>
               )}
             </div>
-          ) : menu.groupPickerFor != null ? (
+          ) : menuRender.groupPickerFor != null ? (
             /* "Move to group…" picker (#49): swaps the menu's contents IN
                 PLACE — one button per top-level group (the workspace's
                 current group is left out; moving there is a no-op), plus the
@@ -5559,7 +5617,7 @@ export function WorkspaceShell() {
                 .filter(
                   (g) =>
                     g.id !==
-                    state.workspaces.find((w) => w.id === menu.groupPickerFor)
+                    state.workspaces.find((w) => w.id === menuRender.groupPickerFor)
                       ?.groupId,
                 )
                 .map((g) => (
@@ -5594,7 +5652,7 @@ export function WorkspaceShell() {
                 Create group and move
               </button>
             </div>
-          ) : menu.colorPickerFor != null ? (
+          ) : menuRender.colorPickerFor != null ? (
             /* Color swatch picker (#69): the eight fixed palette swatches
                 plus the clear entry, swapped IN PLACE like the group picker.
                 Every row is an ordinary interactive menu-item — the shared
@@ -5605,21 +5663,21 @@ export function WorkspaceShell() {
                 // The picker's target (#69 workspace, #70 tab or group) —
                 // the same lookup the pick handler branches on.
                 let current: string | null = null
-                if (menu.tabId != null) {
+                if (menuRender.tabId != null) {
                   for (const w of state.workspaces) {
-                    const tab = w.tabs?.find((t) => t.id === menu.colorPickerFor)
+                    const tab = w.tabs?.find((t) => t.id === menuRender.colorPickerFor)
                     if (tab != null) {
                       current = tab.color ?? null
                       break
                     }
                   }
-                } else if (state.groups.some((g) => g.id === menu.colorPickerFor)) {
+                } else if (state.groups.some((g) => g.id === menuRender.colorPickerFor)) {
                   current =
-                    state.groups.find((g) => g.id === menu.colorPickerFor)?.color ??
+                    state.groups.find((g) => g.id === menuRender.colorPickerFor)?.color ??
                     null
                 } else {
                   current =
-                    state.workspaces.find((w) => w.id === menu.colorPickerFor)
+                    state.workspaces.find((w) => w.id === menuRender.colorPickerFor)
                       ?.color ?? null
                 }
                 return (
@@ -5688,7 +5746,7 @@ export function WorkspaceShell() {
             </div>
           ) : (
             <>
-          {menu.tabId == null && (
+          {menuRender.tabId == null && (
             <>
               <button className="menu-item" role="menuitem" onClick={startCreate}>
                 <IconPlus />
@@ -5709,12 +5767,12 @@ export function WorkspaceShell() {
               TERMINAL TAB offers the tab's own actions — rename, pin, close —
               plus the splits (they target the tab's active panel). The
               workspace-list actions below stay hidden here. */}
-          {menu.tabId != null &&
-            menu.workspaceId != null &&
+          {menuRender.tabId != null &&
+            menuRender.workspaceId != null &&
             !showTabBatch &&
             (() => {
-              const ws = state.workspaces.find((w) => w.id === menu.workspaceId)
-              const index = ws?.tabs?.findIndex((t) => t.id === menu.tabId) ?? -1
+              const ws = state.workspaces.find((w) => w.id === menuRender.workspaceId)
+              const index = ws?.tabs?.findIndex((t) => t.id === menuRender.tabId) ?? -1
               const tab = ws?.tabs?.[index]
               const pinned = tab?.pinned === true
               const only = (ws?.tabs ?? []).length <= 1
@@ -5828,7 +5886,7 @@ export function WorkspaceShell() {
               Close selected resolves through the shared confirmation, Move
               to workspace swaps the menu for the workspace picker IN
               PLACE. Rename stays single-node by design (the #53 rule). */}
-          {showTabBatch && menu.workspaceId != null && (
+          {showTabBatch && menuRender.workspaceId != null && (
             <>
               <button
                 className="menu-item danger"
@@ -5906,14 +5964,14 @@ export function WorkspaceShell() {
                 </>
               )
             })()}
-          {menu.tabId == null && menu.workspaceId && menuBatchIds == null && (() => {
+          {menuRender.tabId == null && menuRender.workspaceId && menuBatchIds == null && (() => {
             // #47 (plan Phase 1): the splits LEFT the workspace menu — they
             // stay on the tab menu and the shortcuts, where the panel they
             // split is unambiguous. Pin / Rename / Delete remain (Adam's
             // position: Pin directly before Delete), joined by "Move to
             // group…" (#49).
             const menuTarget = state.workspaces.find(
-              (w) => w.id === menu.workspaceId,
+              (w) => w.id === menuRender.workspaceId,
             )
             const pinned = menuTarget?.pinned === true
             return (
@@ -5979,8 +6037,8 @@ export function WorkspaceShell() {
               Unpack (dissolve — children return to top level) and the
               destructive Delete, which asks through the shared confirmation
               whenever the group holds anything. */}
-          {menu.tabId == null && menu.groupId && menuBatchIds == null && (() => {
-            const menuGroup = state.groups.find((g) => g.id === menu.groupId)
+          {menuRender.tabId == null && menuRender.groupId && menuBatchIds == null && (() => {
+            const menuGroup = state.groups.find((g) => g.id === menuRender.groupId)
             if (menuGroup == null) return null
             const pinned = menuGroup.pinned === true
             return (
@@ -6035,7 +6093,7 @@ export function WorkspaceShell() {
               </>
             )
           })()}
-          {menu.header && (
+          {menuRender.header && (
             <>
               <div className="menu-separator" />
               <button className="menu-item" role="menuitem" onClick={minimize}>
@@ -6061,18 +6119,18 @@ export function WorkspaceShell() {
           unambiguous. Round 2: the tooltip is enterable (entering it
           cancels the grace-close). Since #72 each port button OPENS its
           localhost URL in the browser and still copies it. */}
-      {portsTip && portsTip.ports !== null && (
+      {portsTipRender != null && portsTipRender.ports !== null && (
         <div
-          className="tab-ports-tip"
+          className={`tab-ports-tip${portsTipPop.closing ? ' is-closing' : ''}`}
           role="tooltip"
-          style={{ left: portsTip.left, top: portsTip.top }}
+          style={{ left: portsTipRender.left, top: portsTipRender.top }}
           onMouseEnter={holdPortsTip}
           onMouseLeave={closePortsTip}
         >
-          {portsTip.ports.length === 0 ? (
-            formatPorts(portsTip.ports)
+          {portsTipRender.ports.length === 0 ? (
+            formatPorts(portsTipRender.ports)
           ) : (
-            portsTip.ports.map((port, i) => (
+            portsTipRender.ports.map((port, i) => (
               <Fragment key={port}>
                 {i > 0 && ' · '}
                 <button

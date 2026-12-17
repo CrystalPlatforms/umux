@@ -1236,6 +1236,38 @@ body.is-dragging * {
   display: flex;
   flex-direction: column;
   user-select: none;
+  /* Enter/exit (v2.1.0 UX polish): the menu grows out of its button's
+     corner (fade + slight scale/slide), the return easing riding the #162
+     spring token; `.is-closing` (the popPresence mount-through-exit) fades
+     it back the same way. */
+  transform-origin: top right;
+  animation: pop-enter 0.16s var(--press-ease);
+}
+
+.create-dropdown.is-closing {
+  animation: pop-exit 0.15s ease-in forwards;
+}
+
+@keyframes pop-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes pop-exit {
+  from {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.96) translateY(-3px);
+  }
 }
 
 /* The "Move to group…" picker (#49) — swaps the context menu's contents in
@@ -1531,6 +1563,8 @@ body.is-dragging * {
 .tab-shell-dropdown {
   position: fixed;
   right: auto;
+  /* Left-anchored fixed menus grow from their button (v2.1.0 UX polish). */
+  transform-origin: top left;
 }
 
 /* Pin glyph on a pinned terminal tab (#37 follow-up) — sits before the
@@ -1785,6 +1819,20 @@ body.is-dragging * {
   }
 }
 
+/* The menu's exit (v2.1.0 UX polish): the enter's mirror — it shrinks back
+   toward the click point. popPresence holds the element mounted for the
+   animation's run, then unmounts it. */
+.context-menu.is-closing {
+  animation: menu-exit 0.15s ease-in forwards;
+}
+
+@keyframes menu-exit {
+  to {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+}
+
 .menu-item {
   display: flex;
   align-items: center;
@@ -2033,11 +2081,38 @@ body.is-dragging * {
     animation: none;
   }
 
+  /* The exit animations too (v2.1.0 UX polish): zero movement means the
+     surfaces vanish unanimated — popPresence still releases them on its
+     timer, so nothing ever hangs on screen. */
+  .context-menu.is-closing {
+    animation: none;
+  }
+
+  .create-dropdown {
+    animation: none;
+  }
+
+  .create-dropdown.is-closing {
+    animation: none;
+  }
+
+  .tab-ports-tip.is-closing {
+    animation: none;
+  }
+
   .modal-overlay {
     animation: none;
   }
 
+  .modal-overlay.is-closing {
+    animation: none;
+  }
+
   .modal-card {
+    animation: none;
+  }
+
+  .modal-overlay.is-closing .modal-card {
     animation: none;
   }
 
@@ -2083,6 +2158,29 @@ body.is-dragging * {
   to {
     opacity: 1;
     transform: scale(1);
+  }
+}
+
+/* The modals' exit (v2.1.0 UX polish): scrim fades out, card scales back
+   down — the enter's mirror, driven by popPresence's `.is-closing` hold. */
+.modal-overlay.is-closing {
+  animation: overlay-exit 0.15s ease-in forwards;
+}
+
+.modal-overlay.is-closing .modal-card {
+  animation: card-exit 0.15s ease-in forwards;
+}
+
+@keyframes overlay-exit {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes card-exit {
+  to {
+    opacity: 0;
+    transform: scale(0.96);
   }
 }
 
@@ -2392,6 +2490,8 @@ body.is-dragging * {
 .settings-shell-dropdown {
   position: fixed;
   right: auto;
+  /* Left-anchored fixed menus grow from their button (v2.1.0 UX polish). */
+  transform-origin: top left;
   /* maxWidth arrives inline, capped to the umux window; the vertical fit is
      the component's flip logic (open above the button when there is no room
      below), never a shrink — the menu always shows at its natural size. */
@@ -2705,6 +2805,18 @@ button.settings-footnote__path:hover {
   to {
     opacity: 1;
     transform: scale(1);
+  }
+}
+
+/* The tooltip's exit (v2.1.0 UX polish): the enter's mirror. */
+.tab-ports-tip.is-closing {
+  animation: tab-ports-exit 0.12s ease-in forwards;
+}
+
+@keyframes tab-ports-exit {
+  to {
+    opacity: 0;
+    transform: scale(0.95);
   }
 }
 

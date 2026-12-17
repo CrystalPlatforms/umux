@@ -18,12 +18,16 @@ export function CloseConfirmDialog({
   confirmLabel = 'Close anyway',
   onConfirm,
   onCancel,
+  closing = false,
 }: {
   title: string
   message: string
   confirmLabel?: string
   onConfirm: () => void
   onCancel: () => void
+  // The parent's popPresence exit window (v2.1.0 UX polish): true while the
+  // dialog plays its `.is-closing` animation before the parent unmounts it.
+  closing?: boolean
 }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -35,7 +39,7 @@ export function CloseConfirmDialog({
 
   return (
     <div
-      className="modal-overlay"
+      className={`modal-overlay${closing ? ' is-closing' : ''}`}
       role="alertdialog"
       aria-modal="true"
       aria-label={title}

@@ -37,6 +37,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 // #100: Tabler icons replace the hand-rolled inline SVGs (named imports,
 // tree-shaken; sizes stay with the per-context CSS rules).
 import { IconX } from '@tabler/icons-react'
+// v2.1.0 UX polish: mount-through-exit for the dialog's dropdowns and the
+// two nested modals (the `.is-closing` hold).
+import { usePopPresence } from './popPresence'
 import { COLOR_PALETTE } from './workspaces'
 // #139 (v2.1.0): the accent's on-color derivation feeds the preview swatch.
 import { DEFAULT_ACCENT, onAccentFor } from './accent'
@@ -266,6 +269,7 @@ export function SettingsDialog({
   onTransferWizard,
   onExportFile,
   exportStatus = null,
+  closing = false,
 }: {
   settings: Settings
   onChange: (patch: Partial<Settings>) => void
@@ -368,6 +372,9 @@ export function SettingsDialog({
   // the item so two writes never race; info shows the written path; error
   // renders in the error style). null = no line.
   exportStatus?: { kind: 'busy' | 'info' | 'error'; text: string } | null
+  // The parent's popPresence exit window (v2.1.0 UX polish): true while the
+  // dialog plays its `.is-closing` animation before the parent unmounts it.
+  closing?: boolean
 }) {
   // The sub-views (2026-10-02 rework, Adam): 'main' is the regular settings
   // page; 'storestation', 'core', 'livebar', 'accent' and 'reset' are the
@@ -402,6 +409,7 @@ export function SettingsDialog({
     if (saved == null) return ''
     return shells.some((s) => s.launchCommand === saved) ? '' : saved
   })
+  const customDialogPop = usePopPresence(customOpen)
 
   // The Core Session length dialog (#114): the switch (macOS) or the Start/
   // Extend buttons open it — a session starts only FROM the dialog, with
@@ -411,6 +419,7 @@ export function SettingsDialog({
   const [sessionDialogMode, setSessionDialogMode] = useState<'start' | 'extend'>('start')
   const [sessionDuration, setSessionDuration] = useState('90m')
   const [sessionDialogError, setSessionDialogError] = useState<string | null>(null)
+  const sessionDialogPop = usePopPresence(sessionDialogOpen)
 
   // Escape closes the dialog — the same dismissal key the rename/create
   // inputs use, so the app has one "back out" reflex everywhere. While the
@@ -446,6 +455,11 @@ export function SettingsDialog({
   // independent menu — opening one never implies the other.
   const [exportOpen, setExportOpen] = useState(false)
   const exportRef = useRef<HTMLDivElement | null>(null)
+  // Mount-through-exit holds (v2.1.0 UX polish): the menus (and the two
+  // nested dialogs further down) stay mounted for their `.is-closing`
+  // animation before unmounting.
+  const importPop = usePopPresence(importOpen)
+  const exportPop = usePopPresence(exportOpen)
   useEffect(() => {
     if (!importOpen && !exportOpen) return
     const close = (e: PointerEvent) => {
@@ -475,6 +489,7 @@ export function SettingsDialog({
   const [shellPickerOpen, setShellPickerOpen] = useState(false)
   const [shellPickerPos, setShellPickerPos] = useState({ top: 0, left: 0, maxWidth: 480 })
   const shellPickerRef = useRef<HTMLDivElement | null>(null)
+  const shellPickerPop = usePopPresence(shellPickerOpen)
   useEffect(() => {
     if (!shellPickerOpen) return
     const close = (e: PointerEvent) => {
@@ -500,6 +515,7 @@ export function SettingsDialog({
   const placementRef = useRef<HTMLDivElement | null>(null)
   const placementAnchor = useRef<DOMRect | null>(null)
   const placementMenuRef = useRef<HTMLDivElement | null>(null)
+  const placementPop = usePopPresence(placementOpen)
   useEffect(() => {
     if (!placementOpen) return
     const close = (e: PointerEvent) => {
@@ -744,7 +760,7 @@ export function SettingsDialog({
   return (
     <>
       <div
-        className="modal-overlay"
+        className={`modal-overlay${closing ? ' is-closing' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-label="Settings"
@@ -862,10 +878,10 @@ export function SettingsDialog({
             >
               {placementLabel}
             </button>
-            {placementOpen && (
+            {placementPop.mounted && (
               <div
                 ref={placementMenuRef}
-                className="create-dropdown settings-shell-dropdown"
+                className={`create-dropdown settings-shell-dropdown${placementPop.closing ? ' is-closing' : ''}`}
                 role="menu"
                 data-testid="agents-placement-menu"
                 style={{
@@ -944,10 +960,10 @@ export function SettingsDialog({
             >
               {currentShellLabel}
             </button>
-            {shellPickerOpen && (
+            {shellPickerPop.mounted && (
               <div
                 ref={pickerMenuRef}
-                className="create-dropdown settings-shell-dropdown"
+                className={`create-dropdown settings-shell-dropdown${shellPickerPop.closing ? ' is-closing' : ''}`}
                 role="menu"
                 data-testid="shell-picker-menu"
                 style={{
@@ -1055,8 +1071,11 @@ export function SettingsDialog({
                     >
                       Import
                     </button>
-                    {importOpen && (
-                      <div className="create-dropdown" role="menu">
+                    {importPop.mounted && (
+                      <div
+                        className={`create-dropdown${importPop.closing ? ' is-closing' : ''}`}
+                        role="menu"
+                      >
                         {onImportWizard != null && !isWindowsPlatform() && (
                           <button
                             className="menu-item"
@@ -1115,8 +1134,11 @@ export function SettingsDialog({
                     >
                       Export
                     </button>
-                    {exportOpen && (
-                      <div className="create-dropdown" role="menu">
+                    {exportPop.mounted && (
+                      <div
+                        className={`create-dropdown${exportPop.closing ? ' is-closing' : ''}`}
+                        role="menu"
+                      >
                         {onTransferWizard != null && (
                           <button
                             className="menu-item"
@@ -1839,9 +1861,9 @@ export function SettingsDialog({
           locally, and the 24 h cap stays the DAEMON's refusal (it surfaces
           in the section, never silence). Escape/overlay/Cancel back out
           without starting anything. */}
-      {sessionDialogOpen && (
+      {sessionDialogPop.mounted && (
         <div
-          className="modal-overlay"
+          className={`modal-overlay${sessionDialogPop.closing ? ' is-closing' : ''}`}
           role="dialog"
           aria-modal="true"
           aria-label={sessionDialogMode === 'extend' ? 'Extend Core Session' : 'Core Session length'}
@@ -1903,9 +1925,9 @@ export function SettingsDialog({
       {/* Custom shell command dialog (#77, fix round 2): opened by the
           picker's "Custom…" menu item. Escape/overlay/Cancel back out without
           changing anything; Use applies the command trimmed. */}
-      {customOpen && (
+      {customDialogPop.mounted && (
         <div
-          className="modal-overlay"
+          className={`modal-overlay${customDialogPop.closing ? ' is-closing' : ''}`}
           role="dialog"
           aria-modal="true"
           aria-label="Custom shell command"

@@ -102,7 +102,15 @@ const SCOPE_ITEMS: Array<{
 
 const errorMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
-export function ImportWizard<S>({ source }: { source: ImportWizardSource<S> }) {
+export function ImportWizard<S>({
+  source,
+  closing = false,
+}: {
+  source: ImportWizardSource<S>
+  // The parent's popPresence exit window (v2.1.0 UX polish): true while the
+  // dialog plays its `.is-closing` animation before the parent unmounts it.
+  closing?: boolean
+}) {
   // scanning → ready | error | empty. The scanned selection is stable for the
   // dialog's lifetime; only the SCOPE changes after the scan.
   const [phase, setPhase] = useState<'scanning' | 'ready' | 'error' | 'empty'>('scanning')
@@ -205,7 +213,7 @@ export function ImportWizard<S>({ source }: { source: ImportWizardSource<S> }) {
 
   return (
     <div
-      className="modal-overlay"
+      className={`modal-overlay${closing ? ' is-closing' : ''}`}
       role="dialog"
       aria-modal="true"
       aria-label={source.title}
