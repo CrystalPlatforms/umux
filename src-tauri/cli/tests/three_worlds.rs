@@ -638,6 +638,12 @@ fn offline_settings_cover_every_app_domain_key() {
 
 // --- the stale-socket path still cleans up -------------------------------------
 
+// Unix-only (v2.1.0 TESTY — surfaced by the Windows run): the leftover is a
+// SOCKET FILE the store removes on connect, and `socketpath::socket_path` is
+// `#[cfg(unix)]` — a Windows named pipe has no file a stale test could
+// pre-create, so the premise itself is unix-specific (the same reason the
+// neighbor tests in cli.rs are gated).
+#[cfg(unix)]
 #[test]
 fn offline_routing_cleans_a_stale_socket_leftover() {
     let dir = tempfile::tempdir().unwrap();
