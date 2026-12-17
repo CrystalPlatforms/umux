@@ -269,6 +269,9 @@ export const SETTING_KEYS: ReadonlyArray<string> = [
   // #139 (v2.1.0): the accent key joins the CLI/app mapping (one mapping —
   // the v1.8.0 rule); the Rust CLI defines the same contract.
   'accent',
+  // #166 (v2.1.0 PO round 3): the Background key — the accent contract
+  // verbatim against its own independent field.
+  'bg',
 ]
 
 export type SettingError = {
@@ -499,6 +502,29 @@ export function applySettingByKey(
         },
       }
     }
+    // #166 (v2.1.0 PO round 3): strict on SET — the accent case verbatim
+    // against the INDEPENDENT bg field: 'default' clears back to the
+    // stylesheet's own surfaces, otherwise only a strict lowercase #rrggbb
+    // persists; junk is refused naming the two valid shapes. (The
+    // junk-tolerant coercion to 'default' is the LOAD path's job —
+    // coerceSettings — exactly the Rust settings_store's split.)
+    case 'bg': {
+      const trimmed = value.trim()
+      if (trimmed === 'default') {
+        return { ok: true, patch: { bg: 'default' }, value: 'default' }
+      }
+      if (isStrictAccentHex(trimmed)) {
+        return { ok: true, patch: { bg: trimmed }, value: trimmed }
+      }
+      return {
+        ok: false,
+        error: {
+          code: 'badParams',
+          message: `invalid bg "${value}" — use default or #rrggbb`,
+          next: [],
+        },
+      }
+    }
     default:
       return {
         ok: false,
@@ -551,6 +577,8 @@ export function readSettingByKey(settings: Settings, key: string): string | null
       return settings.livebar.segments.join(',')
     case 'accent':
       return settings.accent
+    case 'bg':
+      return settings.bg
     default:
       return null
   }

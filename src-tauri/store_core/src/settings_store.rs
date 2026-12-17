@@ -186,11 +186,13 @@ pub fn is_strict_accent_hex(value: &str) -> bool {
 }
 
 /// Junk-tolerant load: a non-string, a null, or anything that fails
-/// [`is_strict_accent_hex`] coerces to `None` (the default blue). Read as a
+/// [`is_strict_accent_hex`] coerces to `None` (the default). Read as a
 /// generic `Value` first — deserializing straight into `Option<String>`
 /// would ERROR on a non-string payload and fail the whole parse (the
 /// sidebarWidth lesson: one junk field must never reset every setting).
-fn deserialize_accent<'de, D>(d: D) -> Result<Option<String>, D::Error>
+/// Shared by BOTH strict-hex settings: `accent` (#139) and `bg` (#166) —
+/// same value model, same tolerance, two independent fields.
+fn deserialize_strict_hex_option<'de, D>(d: D) -> Result<Option<String>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -287,8 +289,17 @@ pub struct Settings {
     /// `#rrggbb` every accent surface follows. Junk on the wire coerces to
     /// `None` on LOAD (see [`is_strict_accent_hex`]); SET is strict.
     /// Additive: every pre-v2.1.0 file loads unchanged.
-    #[serde(default, deserialize_with = "deserialize_accent")]
+    #[serde(default, deserialize_with = "deserialize_strict_hex_option")]
     pub accent: Option<String>,
+    /// v2.1.0 PO round 3 (#166): the Background setting — INDEPENDENT of
+    /// `accent` (accent colors elements, bg tints the big surfaces). Same
+    /// value model: `None` = today's dark look (the stylesheet's own
+    /// surfaces), `Some(hex)` = a strict lowercase `#rrggbb` the surface
+    /// family blends toward (the frontend's src/appBg.ts, the accent.ts
+    /// pattern). Junk on the wire coerces to `None` on LOAD; SET is strict.
+    /// Additive: every pre-#166 file loads unchanged.
+    #[serde(default, deserialize_with = "deserialize_strict_hex_option")]
+    pub bg: Option<String>,
 }
 
 /// The sidebar view switcher's labels (#130, v2.0.0): defaults "Local" /
@@ -396,6 +407,7 @@ impl Default for Settings {
             switcher_labels: SwitcherLabels::default(),
             livebar: LivebarSettings::default(),
             accent: None,
+            bg: None,
         }
     }
 }
@@ -525,6 +537,7 @@ mod tests {
             },
             livebar: LivebarSettings::default(),
             accent: None,
+            bg: None,
         };
 
         let text = serialize_settings(&s);
@@ -598,6 +611,7 @@ mod tests {
                 segments: vec!["unread".into(), "folder".into()],
             },
             accent: None,
+            bg: None,
         };
 
         SettingsStore::new(path.clone()).save(&s).unwrap();

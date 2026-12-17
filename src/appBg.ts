@@ -41,6 +41,10 @@ const SURFACE_BASE: Record<string, string> = {
   '--bg-input': '#0f1116',
 }
 
+/// The default app surface (--bg-app) — the Settings Background preview's
+/// 'default' swatch and the palette-Default button's fill.
+export const DEFAULT_BG_APP = SURFACE_BASE['--bg-app']
+
 /// The blend strength — the "blade" dial. Low on purpose: a large surface at
 /// this alpha shows the picked hue as a pale cast, not a paint job (the
 /// accent-soft pattern: the companion alphas, not the fill).

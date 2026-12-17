@@ -43,6 +43,10 @@ import { usePopPresence } from './popPresence'
 import { COLOR_PALETTE } from './workspaces'
 // #139 (v2.1.0): the accent's on-color derivation feeds the preview swatch.
 import { DEFAULT_ACCENT, onAccentFor } from './accent'
+// #166 (v2.1.0 PO round 3): the Background setting's derivation feeds the
+// bg preview (the blended --bg-app the pick produces) and the Default
+// swatch's fill (today's dark surface).
+import { DEFAULT_BG_APP as DEFAULT_SURFACE, bgRootVars } from './appBg'
 import { defaultSettings, LIVEBAR_SEGMENTS, type Settings } from './settings'
 import { isMacosPlatform, isWindowsPlatform } from './importWizard'
 import { downloadProgressText, type UpdateState } from './updater'
@@ -783,7 +787,7 @@ export function SettingsDialog({
                     : view === 'livebar'
                       ? 'umux Livebar'
                       : view === 'accent'
-                        ? 'Accent color'
+                        ? 'Accent & Background'
                         : 'Settings'}
           </span>
           <button
@@ -1244,20 +1248,22 @@ export function SettingsDialog({
           </button>
         )}
 
-        {/* Accent color (v2.1.0 PO round, #166): the fourth entry button,
-            the same full-width plain-text pattern — the picker (the eight
-            palette swatches, the rainbow Custom input, Default and the live
-            preview) lives on its own screen exactly like Livebar's
-            configurator; opening it replaces the whole settings page. */}
+        {/* Accent & Background (v2.1.0 PO rounds, #166): the fourth entry
+            button, the same full-width plain-text pattern — the TWO
+            independent pickers (the eight palette swatches, the rainbow
+            Custom input, Default and the live preview, once for accent and
+            once for background) live on their own screen exactly like
+            Livebar's configurator; opening it replaces the whole settings
+            page. */}
         {view === 'main' && (
           <button
             type="button"
             className="settings-nav-entry"
             data-testid="accent-open"
-            aria-label="Accent color"
+            aria-label="Accent & Background"
             onClick={() => setView('accent')}
           >
-            Accent color
+            Accent &amp; Background
           </button>
         )}
 
@@ -1831,6 +1837,87 @@ export function SettingsDialog({
                   color: onAccentFor(
                     settings.accent === 'default' ? DEFAULT_ACCENT : settings.accent,
                   ),
+                }}
+              >
+                Aa
+              </span>
+            </div>
+
+            {/* The Background picker (#166 PO round 3): the SECOND picker of
+                this screen, INDEPENDENT of the accent above — accent colors
+                elements, background tints the big surfaces (the window, top
+                bar, sidebar; a low-alpha blade wash, src/appBg.ts). Its own
+                value, its own persistence: a pick here never touches the
+                accent, and vice versa. The palette/Custom/Default contract
+                mirrors the accent picker 1:1; the preview shows the tinted
+                app surface the pick produces. */}
+            <div className="settings-row" data-testid="bg-section">
+              <div className="settings-row__text">
+                <span className="settings-row__label">Background</span>
+                <span className="settings-row__description">
+                  The window, top bar and sidebar tint pale toward this color.
+                </span>
+              </div>
+            </div>
+            <div
+              className="accent-picker accent-picker--page"
+              role="radiogroup"
+              aria-label="Background"
+            >
+              {COLOR_PALETTE.map((c) => (
+                <button
+                  key={c.hex}
+                  type="button"
+                  className={`accent-swatch${settings.bg === c.hex ? ' is-picked' : ''}`}
+                  aria-label={`Background ${c.name}`}
+                  title={c.name}
+                  aria-pressed={settings.bg === c.hex}
+                  data-testid={`bg-${c.hex}`}
+                  onClick={() => onChange({ bg: c.hex })}
+                >
+                  <span className="accent-swatch__fill" style={{ background: c.hex }} />
+                </button>
+              ))}
+              {/* Custom: the native <input type="color"> — the accent
+                  picker's contract verbatim (lowercase #rrggbb, uncontrolled,
+                  reset after every pick). */}
+              <input
+                type="color"
+                className={`accent-swatch accent-swatch--custom${settings.bg !== 'default' && settings.bg !== DEFAULT_ACCENT ? ' is-picked' : ''}`}
+                aria-label="Background Custom"
+                title="Custom"
+                defaultValue={DEFAULT_ACCENT}
+                data-testid="bg-custom"
+                onChange={(e) => {
+                  const hex = e.currentTarget.value
+                  e.currentTarget.value = DEFAULT_ACCENT
+                  onChange({ bg: hex })
+                }}
+              />
+              {/* Default: clears to the stylesheet's own surfaces. */}
+              <button
+                type="button"
+                className={`accent-swatch accent-swatch--default${settings.bg === 'default' ? ' is-picked' : ''}`}
+                aria-label="Background Default"
+                title="Default"
+                aria-pressed={settings.bg === 'default'}
+                data-testid="bg-default"
+                onClick={() => onChange({ bg: 'default' })}
+              >
+                <span
+                  className="accent-swatch__fill accent-swatch__fill--default"
+                  style={{ background: DEFAULT_SURFACE }}
+                />
+              </button>
+              {/* Live preview: the app surface the current pick blends to
+                  (the --bg-app value; the default row shows today's dark). */}
+              <span
+                className="accent-swatch__preview"
+                data-testid="bg-preview"
+                title="Current background"
+                style={{
+                  background: bgRootVars(settings.bg)?.['--bg-app'] ?? DEFAULT_SURFACE,
+                  color: 'var(--text)',
                 }}
               >
                 Aa
