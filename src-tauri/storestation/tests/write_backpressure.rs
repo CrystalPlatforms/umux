@@ -20,6 +20,12 @@
 //!   errors out instead of hanging — teardown must not deadlock.
 //! - NOT tested here: the replay/subscribe path (covered in reattach.rs)
 //!   and UI-thread scheduling (a Tauri concern, hardened separately).
+//!
+//! Gate: `#[cfg(unix)]` — the jam is built on `/bin/sh` + `sleep 30` (the
+//! assumptions above; a Windows daemon spawns cmd.exe, whose sessions do
+//! drain and never wedge this way). Same rule as core.rs/protocol.rs.
+
+#![cfg(unix)]
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};

@@ -232,7 +232,12 @@ fn wait_for_output_into(
 // verbatim), then the live bytes follow — no gap, no duplication. The full
 // stream a rebinding client gets is: whole history, then everything from
 // its subscription on.
+// Gate: `#[cfg(not(windows))]` (v2.1.0 TESTY — surfaced by the Windows run)
+// — the pattern rides /bin/sh quoting (`echo PATTERN'NE'` → PATTERNNE);
+// the Windows daemon spawns cmd.exe, which echoes the quote verbatim and
+// the needle never lands. The file's other test runs on both stacks.
 #[test]
+#[cfg(not(windows))]
 fn a_fresh_subscriber_receives_history_first_then_live_bytes() {
     let server = TestServer::start();
     let sid = "11111111-2222-4333-8444-555555555555";

@@ -799,7 +799,11 @@ fn sha1_hex(path: &Path) -> Vec<u8> {
     std::fs::read(path).unwrap()
 }
 
+// The cmux import CLI answers "cmux import is not available on Windows"
+// there (main.rs's platform gate), so the suite is unix-only — the same
+// #[cfg] its herdr twin (v2.1.0 #65) already carries.
 #[test]
+#[cfg(not(windows))]
 fn import_cmux_dry_run_prints_the_plan_and_writes_nothing() {
     let store = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
@@ -829,6 +833,7 @@ fn import_cmux_dry_run_prints_the_plan_and_writes_nothing() {
 }
 
 #[test]
+#[cfg(not(windows))]
 fn import_cmux_applies_with_suffixed_collisions_and_consistent_store() {
     let store = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
@@ -875,6 +880,7 @@ fn import_cmux_applies_with_suffixed_collisions_and_consistent_store() {
 }
 
 #[test]
+#[cfg(not(windows))]
 fn import_cmux_leaves_the_cmux_sources_byte_identical() {
     let store = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
@@ -976,6 +982,7 @@ fn import_umux_malformed_document_names_the_file_and_spares_the_store() {
 }
 
 #[test]
+#[cfg(not(windows))]
 fn import_cmux_malformed_source_names_the_file_and_spares_the_store() {
     let store = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
