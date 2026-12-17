@@ -114,6 +114,25 @@ body {
   user-select: none;
 }
 
+/* ---- Accent-owned native surfaces (v2.1.0 PO round 2, issue 166) -----------
+   The last two surfaces the WebView still painted with its OWN blue after a
+   picked accent: the text-selection highlight (rename fields, the settings
+   inputs — everything selectable) and the keyboard focus ring (:focus-visible
+   on the controls that carry no custom focus style). Both bind to the accent
+   tokens now, so a red/green/any accent owns them too and Default restores
+   the stylesheet's blue. Declared BEFORE the component rules, so the
+   recorded outline:none suppressions (the folder path, the settings nav
+   entries — the hover-is-color-only HITL rounds) keep winning where they
+   exist. */
+::selection {
+  background: var(--accent-line);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+
 /* ---- Layout shell -------------------------------------------------------- */
 
 .shell {
