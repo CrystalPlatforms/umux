@@ -402,6 +402,48 @@ describe('TerminalSurface', () => {
     expect(disposeMock).toHaveBeenCalled()
   })
 
+  // Sleep (v2.1.0 PO round 4, ref #162): a panel that reads ASLEEP at
+  // teardown was SLEPT, not closed — Sleep removed the element through the
+  // plain close ops, but its PTY is SUSPENDED and must stay that way in the
+  // background. The unmount skips pty_close; xterm still disposes.
+  it('skips pty_close on unmount when the asleep getter reads true', async () => {
+    const { unmount } = render(<TerminalSurface asleep={() => true} />)
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith('pty_open', {
+        cols: expect.any(Number),
+        rows: expect.any(Number),
+        label: undefined,
+      }),
+    )
+
+    unmount()
+
+    // Give every pending microtask a chance to (wrongly) fire the close.
+    await act(async () => {})
+
+    expect(invokeMock).not.toHaveBeenCalledWith('pty_close', { id: PANEL_ID })
+    expect(disposeMock).toHaveBeenCalled()
+  })
+
+  // The getter is read LIVE at teardown, not snapped at render: a panel that
+  // was awake through its whole life closes normally.
+  it('still closes the PTY when the asleep getter reads false at unmount', async () => {
+    const { unmount } = render(<TerminalSurface asleep={() => false} />)
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith('pty_open', {
+        cols: expect.any(Number),
+        rows: expect.any(Number),
+        label: undefined,
+      }),
+    )
+
+    unmount()
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith('pty_close', { id: PANEL_ID }),
+    )
+  })
+
   // --- Complete restart (#144) ----------------------------------------------
   //
   // "Restart this terminal pane completely": the tab context menu bumps the

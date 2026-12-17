@@ -6092,3 +6092,242 @@ describe('workspace colors: the Custom color entry (issue 163 / #140)', () => {
     })
   })
 })
+
+// --- Render-only truncation (v2.1.0 PO round 4) ------------------------------
+//
+// The docked Local header shows the section label's first 22 characters and a
+// tab title the first 12 — both plus "…", RENDER-ONLY: the stored name is
+// untouched (the rename input still opens holding the full string). A label
+// at or below its threshold renders whole, with NO ellipsis.
+describe('render-only truncation: the Local header and tab titles (v2.1.0)', () => {
+  const LONG_LOCAL = 'projekt-rzeczozwiazany-2026' // 27 chars → first 22 + "…"
+  const EXACT_LOCAL = 'projekt-rzeczozwiazany' // exactly 22 chars → whole
+
+  const seedLocal = (local: string) => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_settings')
+        return Promise.resolve({
+          agentsViewPlacement: 'docked',
+          switcherLabels: { local },
+        })
+      if (cmd === 'load_workspaces')
+        return Promise.resolve({
+          workspaces: [{ id: 'ws-1', name: 'alpha' }],
+        })
+      return Promise.resolve(undefined)
+    })
+  }
+
+  it('a 27-char Local label truncates to 22 + "…" in the docked header', async () => {
+    seedLocal(LONG_LOCAL)
+    render(<WorkspaceShell />)
+    const header = await screen.findByTestId('local-header')
+
+    expect(
+      within(header).getByText(`${LONG_LOCAL.slice(0, 22)}…`, {
+        selector: '.agents-header__title',
+      }),
+    ).toBeInTheDocument()
+    // Render-only: the rename input opens holding the FULL stored label.
+    fireEvent.doubleClick(header)
+    expect(
+      screen.getByRole('textbox', { name: `Rename ${LONG_LOCAL} section` }),
+    ).toHaveValue(LONG_LOCAL)
+  })
+
+  it('a 22-char Local label renders whole — no ellipsis at the threshold', async () => {
+    seedLocal(EXACT_LOCAL)
+    render(<WorkspaceShell />)
+    const header = await screen.findByTestId('local-header')
+
+    expect(
+      within(header).getByText(EXACT_LOCAL, {
+        selector: '.agents-header__title',
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('a 16-char tab title truncates to 12 + "…"; the stored name stays whole', async () => {
+    const longTab = 'dluga-nazwa-taba' // 16 chars → first 12 + "…"
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_settings') return Promise.resolve({})
+      if (cmd === 'load_workspaces')
+        return Promise.resolve({
+          workspaces: [
+            {
+              id: 'ws-1',
+              name: 'alpha',
+              panels: [{ id: 'p-1' }],
+              tabs: [{ id: 't-1', name: longTab, layout: { kind: 'leaf', id: 'p-1' } }],
+            },
+          ],
+        })
+      return Promise.resolve(undefined)
+    })
+    render(<WorkspaceShell />)
+    const panel = await screen.findByTestId('panel-ws-1')
+
+    expect(
+      within(panel).getByText(`${longTab.slice(0, 12)}…`, {
+        selector: '.tab-name',
+      }),
+    ).toBeInTheDocument()
+    // Render-only: the tab menu's rename opens holding the FULL stored name.
+    fireEvent.contextMenu(within(panel).getAllByRole('tab')[0])
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^rename tab$/i }))
+    expect(screen.getByRole('textbox', { name: /rename tab/i })).toHaveValue(longTab)
+  })
+
+  it('a 12-char tab title renders whole — no ellipsis at the threshold', async () => {
+    const exactTab = 'dokladnie-12' // exactly 12 chars → whole
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_settings') return Promise.resolve({})
+      if (cmd === 'load_workspaces')
+        return Promise.resolve({
+          workspaces: [
+            {
+              id: 'ws-1',
+              name: 'alpha',
+              panels: [{ id: 'p-1' }],
+              tabs: [{ id: 't-1', name: exactTab, layout: { kind: 'leaf', id: 'p-1' } }],
+            },
+          ],
+        })
+      return Promise.resolve(undefined)
+    })
+    render(<WorkspaceShell />)
+    const panel = await screen.findByTestId('panel-ws-1')
+
+    expect(
+      within(panel).getByText(exactTab, { selector: '.tab-name' }),
+    ).toBeInTheDocument()
+  })
+})
+
+// --- Sleep is exactly Close (v2.1.0 PO round 4, ref #162) --------------------
+//
+// "Sleep workspace" runs the plain close path (closeWorkspace): the workspace
+// leaves openIds — the terminals unmount, nothing left to click, no chip, no
+// placeholder, no Wake — the row stays as a closed one (the definition
+// survives, a click reopens it), and activation hands to a sibling. The ONE
+// difference lives underneath: the panels' PTYs were SUSPENDED first
+// (pty_suspend) so the surfaces' teardown leaves them alive. The menu entry
+// lives ONLY where the PO left Sleep — the single workspace menu and the
+// batch menus; the TAB menu lost its entry entirely.
+describe('Sleep is exactly Close (v2.1.0, ref #162)', () => {
+  const seedTwoOpen = () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_settings') return Promise.resolve({})
+      if (cmd === 'load_workspaces')
+        return Promise.resolve({
+          workspaces: [
+            {
+              id: 'ws-1',
+              name: 'alpha',
+              panels: [{ id: 'p-1' }],
+              tabs: [{ id: 't-1', name: 'main', layout: { kind: 'leaf', id: 'p-1' } }],
+            },
+            {
+              id: 'ws-2',
+              name: 'beta',
+              panels: [{ id: 'p-2' }],
+              tabs: [{ id: 't-2', name: 'main', layout: { kind: 'leaf', id: 'p-2' } }],
+            },
+          ],
+        })
+      return Promise.resolve(undefined)
+    })
+  }
+
+  it('Sleep workspace closes the workspace like Close and suspends the PTY underneath', async () => {
+    surfacesReportHandles = true // the surfaces report their backend handle
+    seedTwoOpen()
+    render(<WorkspaceShell />)
+    await screen.findByText('alpha', { selector: '.workspace-name' })
+
+    fireEvent.contextMenu(screen.getByTestId('workspace-row-ws-1'))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /sleep workspace/i }))
+
+    // The close path's visible answer: the terminals are GONE (the panel
+    // unmounted — nothing left on screen, no chip, no placeholder, no
+    // Wake), the row survives as a closed one (the definition stays — the
+    // close op only leaves openIds), and activation hands to the sibling.
+    await waitFor(() =>
+      expect(screen.queryByTestId('panel-ws-1')).toBeNull(),
+    )
+    expect(screen.getByTestId('workspace-row-ws-1')).toBeInTheDocument()
+    expect(screen.getByTestId('workspace-row-ws-2').className).toContain('is-active')
+    // The suspend seam: the PTY got pty_suspend — the process stays alive
+    // in the background instead of dying with the close.
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith('pty_suspend', { id: 42 }),
+    )
+  })
+
+  it('the tab context menu offers NO Sleep entry', async () => {
+    seedTwoOpen()
+    render(<WorkspaceShell />)
+    const panel = await screen.findByTestId('panel-ws-1')
+
+    fireEvent.contextMenu(within(panel).getAllByRole('tab')[0])
+    // The menu itself is up (Rename tab renders) — Sleep is simply gone.
+    await screen.findByRole('menuitem', { name: /^rename tab$/i })
+    expect(screen.queryByRole('menuitem', { name: /^sleep$/i })).toBeNull()
+  })
+})
+
+// --- The unread glow follows the window focus (v2.1.0 PO round 5, ref #56) ---
+//
+// "Viewed" = the OS window is focused AND the panel sits in the active tab
+// of the active workspace. A completion landing while the window is ON TOP
+// never marks (the panel is being looked at); the same completion with the
+// window IN THE BACKGROUND marks — the row badge lights — and the focus
+// RETURN clears the whole tab's marks at once.
+describe('the unread glow follows the window focus (v2.1.0, ref #56)', () => {
+  const seedOnePanel = () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_settings') return Promise.resolve({})
+      if (cmd === 'load_workspaces')
+        return Promise.resolve({
+          workspaces: [
+            {
+              id: 'ws-1',
+              name: 'alpha',
+              panels: [{ id: 'p-1' }],
+              tabs: [{ id: 't-1', name: 'main', layout: { kind: 'leaf', id: 'p-1' } }],
+            },
+          ],
+        })
+      return Promise.resolve(undefined)
+    })
+  }
+
+  it('a completion on the viewed pane (window focused) never marks', async () => {
+    seedOnePanel()
+    render(<WorkspaceShell />)
+    const panel = await screen.findByTestId('panel-ws-1')
+
+    // The shell boots focused=true (the launching window is on top) and the
+    // panel is the active tab's leaf — VIEWED. The machine may hold the
+    // chip, but no mark was ever set: no badge.
+    fireEvent.doubleClick(within(panel).getByTestId('terminal-surface'))
+    expect(screen.queryByTestId('row-unread-ws-1')).toBeNull()
+  })
+
+  it('a completion while the window is in the background marks; refocusing clears the whole tab', async () => {
+    seedOnePanel()
+    render(<WorkspaceShell />)
+    const panel = await screen.findByTestId('panel-ws-1')
+
+    // The window drops to the background: nothing is viewed anymore.
+    act(() => winMock.focusChanged?.({ payload: false }))
+    fireEvent.doubleClick(within(panel).getByTestId('terminal-surface'))
+    expect(await screen.findByTestId('row-unread-ws-1')).toBeInTheDocument()
+
+    // The window comes back: entering the view clears the WHOLE tab's marks.
+    act(() => winMock.focusChanged?.({ payload: true }))
+    await waitFor(() =>
+      expect(screen.queryByTestId('row-unread-ws-1')).toBeNull(),
+    )
+  })
+})
