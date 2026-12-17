@@ -3605,7 +3605,11 @@ describe('multi-select + batch actions (#53)', () => {
     const menu = await screen.findByRole('menu')
     expect(screen.getByRole('menuitem', { name: /move to group/i })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: /pin all/i })).toBeInTheDocument()
-    expect(screen.getByRole('menuitem', { name: /close all/i })).toBeInTheDocument()
+    // Sleep all (v2.1.0 PO round 4, ref #162): Sleep IS Close — 369fa96
+    // swapped the batch closer's label to "Sleep all", so the bare
+    // "Close all" entry is gone from the menu entirely.
+    expect(screen.getByRole('menuitem', { name: /sleep all/i })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /close all/i })).toBeNull()
     expect(screen.getByRole('menuitem', { name: /delete all/i })).toBeInTheDocument()
     // Rename is a single-node action — hidden for a multi-selection.
     expect(
@@ -5890,11 +5894,14 @@ describe('Agents View row follows the viewed panel (#152)', () => {
 //
 // The switcher is an OPT-IN affordance: placement "off" (the default) renders
 // NO nav at all — not even the [Local] tab — so the sidebar matches the
-// pre-v2.0.0 app. "docked" shows [Local] alone; "separate" adds [Agents]
-// (#135). And a placement flip can strand sidebarView on 'agents' (tab
-// clicked while "separate", then the setting changes) — the clamp effect
-// walks it back to Local, or the sidebar would render neither view: no
-// workspace list, no agents view, a blank rail.
+// pre-v2.0.0 app. #152 PO round 2 (v2.1.0, 013e4e1): "docked" mounts no nav
+// EITHER — the split's top tab is gone, the Local section speaks through its
+// own header (collapse + rename, testid local-header) and the docked Agents
+// section through the AGENTS header (testid agents-dock); only "separate"
+// mounts the nav, with both tabs (#135). And a placement flip can strand
+// sidebarView on 'agents' (tab clicked while "separate", then the setting
+// changes) — the clamp effect walks it back to Local, or the sidebar would
+// render neither view: no workspace list, no agents view, a blank rail.
 describe('sidebar switcher follows the agents placement (#152 round 4)', () => {
   const seedPlacement = (agentsViewPlacement: string) => {
     invokeMock.mockImplementation((cmd: string) => {
@@ -5917,14 +5924,21 @@ describe('sidebar switcher follows the agents placement (#152 round 4)', () => {
     expect(screen.getByTestId('workspace-row-ws-1')).toBeInTheDocument()
   })
 
-  it('docked shows the switcher with [Local] alone (no Agents tab)', async () => {
+  it('docked mounts NO switcher — the Local section header speaks alone', async () => {
     seedPlacement('docked')
     render(<WorkspaceShell />)
     await screen.findByText('alpha', { selector: '.workspace-name' })
 
-    expect(screen.getByTestId('view-switcher')).toBeInTheDocument()
-    expect(screen.getByTestId('view-tab-local')).toBeInTheDocument()
+    // #152 PO round 2 (v2.1.0): the docked split has no top tab — the nav is
+    // gone entirely. The Local section carries its own header (collapse +
+    // rename) and the dock its AGENTS header below it.
+    expect(screen.queryByTestId('view-switcher')).toBeNull()
+    expect(screen.queryByTestId('view-tab-local')).toBeNull()
     expect(screen.queryByTestId('view-tab-agents')).toBeNull()
+    expect(screen.getByTestId('local-header')).toBeInTheDocument()
+    expect(screen.getByTestId('agents-dock')).toBeInTheDocument()
+    // The workspace list itself renders as always — nothing else moved.
+    expect(screen.getByTestId('workspace-row-ws-1')).toBeInTheDocument()
   })
 
   it('flipping separate → docked in Settings un-strands the Agents view', async () => {
@@ -5937,9 +5951,10 @@ describe('sidebar switcher follows the agents placement (#152 round 4)', () => {
     fireEvent.click(screen.getByTestId('view-tab-agents'))
     expect(await screen.findByTestId('agents-view')).toBeInTheDocument()
 
-    // The PO flips the placement through Settings: the [Agents] tab must go,
-    // AND the stranded sidebarView must clamp back to Local — the plain
-    // workspace list returns (without the clamp neither view would render).
+    // The PO flips the placement through Settings: the nav must go with its
+    // [Agents] tab, AND the stranded sidebarView must clamp back to Local —
+    // the plain workspace list returns under the docked Local header
+    // (without the clamp neither view would render).
     fireEvent.click(screen.getByRole('button', { name: /^settings$/i }))
     fireEvent.click(await screen.findByTestId('agents-placement-picker'))
     fireEvent.click(await screen.findByTestId('agents-placement-docked'))
@@ -5947,7 +5962,9 @@ describe('sidebar switcher follows the agents placement (#152 round 4)', () => {
     await waitFor(() =>
       expect(screen.queryByTestId('view-tab-agents')).toBeNull(),
     )
-    expect(screen.getByTestId('view-tab-local')).toBeInTheDocument()
+    expect(screen.queryByTestId('view-switcher')).toBeNull()
+    expect(screen.getByTestId('local-header')).toBeInTheDocument()
+    expect(screen.getByTestId('agents-dock')).toBeInTheDocument()
     expect(screen.getByTestId('workspace-row-ws-1')).toBeInTheDocument()
     expect(screen.queryByTestId('agents-view')).toBeNull()
   })
