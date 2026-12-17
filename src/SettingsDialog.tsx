@@ -751,7 +751,7 @@ export function SettingsDialog({
         data-testid="settings-dialog"
         onClick={onClose}
       >
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card modal-card--settings" onClick={(e) => e.stopPropagation()}>
         <div className="modal-card__header">
           <span className="modal-card__title settings-dialog__title">
             {view === 'storestation'

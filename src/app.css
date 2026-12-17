@@ -2101,6 +2101,16 @@ body.is-dragging * {
   animation: card-enter 0.18s ease-out;
 }
 
+/* Settings dialog width (PO round, v2.1.0): the settings page reads clearly
+   wider than a confirm dialog — the clamp grows the card with the window up
+   to 640px and shrinks it proportionally on small umux windows, while the
+   min() guard keeps the 48px page gutter so it never leaves the screen. The
+   small confirm-style dialogs (session length, custom shell) keep the
+   base .modal-card width. */
+.modal-card--settings {
+  width: min(clamp(480px, 55vw, 640px), calc(100vw - 48px));
+}
+
 .modal-card__header {
   display: flex;
   align-items: center;
