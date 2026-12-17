@@ -59,6 +59,7 @@ import {
   moveTabGroup,
   moveTabsToWorkspace,
   closeTabs,
+  sleepSwitchAway,
   switchTab,
   renameTab,
   setTabPinned,
@@ -349,7 +350,8 @@ type PanelSurfacesProps = {
   isPanelUnread: (panelId: string) => boolean
   // The Sleep action (v2.1.0 PO round 2): the host owns the asleep set (the
   // menu actions flip it); a sleeping pane freezes — the surface blocks its
-  // input, pauses its output rendering and wears the Sleeping badge.
+  // input and pauses its output rendering. PO round 3: NO visible trace of
+  // the sleep — the view switches away instead (the host's sleepSwitchAway).
   isPanelAsleep: (panelId: string) => boolean
 }
 
@@ -3212,9 +3214,11 @@ export function WorkspaceShell() {
   // group / Windows NtSuspendProcess over the shell tree); panels whose
   // backend cannot suspend (Storestation daemon sessions, remote panels)
   // answer false and get the UI freeze instead: input blocked, output
-  // paused (buffered, flushed on wake), the Sleeping badge shown. Either
-  // way the panel is marked asleep HERE — one UI state for both depths.
-  // RUNTIME state, never persisted: a relaunch boots everything awake.
+  // paused (buffered, flushed on wake). Either way the panel is marked
+  // asleep HERE — one UI state for both depths. RUNTIME state, never
+  // persisted: a relaunch boots everything awake. PO round 3: the sleep
+  // itself wears NO marker anywhere — the view just LEAVES the frozen
+  // panels the way a Close leaves them (sleepSwitchAway below).
   const [sleepingPanels, setSleepingPanels] = useState<Set<string>>(new Set())
   const sleepingPanelsRef = useRef<Set<string>>(new Set())
   // Optimistic flip: the UI state moves first (the menu must reflect the
@@ -3236,15 +3240,21 @@ export function WorkspaceShell() {
       )
     }
   }, [])
-  /// Sleep/Wake for ONE tab's panels (the tab menus).
+  /// Sleep/Wake for ONE tab's panels (the tab menus). On Sleep the view
+  /// jumps off the frozen tab like a Close would (PO round 3) — the tab
+  /// STAYS in its bar, Wake lives in this same menu.
   const sleepTabFromMenu = (workspaceId: string, tabId: string, asleep: boolean) => {
     setMenu(null)
     const ws = stateRef.current.workspaces.find((w) => w.id === workspaceId)
     const tab = ws?.tabs?.find((t) => t.id === tabId)
     if (tab == null) return
     setPanelsSleep(leafIds(tab.layout), asleep)
+    if (asleep) {
+      setState(sleepSwitchAway(stateRef.current, [], { workspaceId, tabIds: [tabId] }))
+    }
   }
-  /// Sleep/Wake for the batch tab selection (the batch tab menu).
+  /// Sleep/Wake for the batch tab selection (the batch tab menu). Sleep
+  /// switches off the selection the same one-tab way (PO round 3).
   const sleepTabsFromMenu = (workspaceId: string, tabIds: string[], asleep: boolean) => {
     setMenu(null)
     const ws = stateRef.current.workspaces.find((w) => w.id === workspaceId)
@@ -3256,25 +3266,36 @@ export function WorkspaceShell() {
       }),
       asleep,
     )
+    if (asleep) {
+      setState(sleepSwitchAway(stateRef.current, [], { workspaceId, tabIds }))
+    }
   }
-  /// Sleep/Wake for ONE workspace (the single workspace menu).
+  /// Sleep/Wake for ONE workspace (the single workspace menu). Sleep walks
+  /// activation to a neighbor exactly like the workspace close does (PO
+  /// round 3); the workspace stays in the sidebar for the Wake menu.
   const sleepWorkspaceFromMenu = (workspaceId: string, asleep: boolean) => {
     setMenu(null)
     setPanelsSleep(panelIdsOf(stateRef.current, workspaceId), asleep)
+    if (asleep) {
+      setState(sleepSwitchAway(stateRef.current, [workspaceId], null))
+    }
   }
   /// Sleep/Wake for the multi-selection (the batch menu): the selected
   /// WORKSPACES' panels — groups contribute nothing (sleeping is a
-  /// workspace concept, the batch close's own rule).
+  /// workspace concept, the batch close's own rule). Sleep jumps the same
+  /// close-way off the whole selection (PO round 3).
   const sleepBatchFromMenu = (ids: string[], asleep: boolean) => {
     setMenu(null)
+    const sleepingIds = ids.filter((id) =>
+      stateRef.current.workspaces.some((w) => w.id === id),
+    )
     setPanelsSleep(
-      ids.flatMap((id) =>
-        stateRef.current.workspaces.some((w) => w.id === id)
-          ? panelIdsOf(stateRef.current, id)
-          : [],
-      ),
+      sleepingIds.flatMap((id) => panelIdsOf(stateRef.current, id)),
       asleep,
     )
+    if (asleep) {
+      setState(sleepSwitchAway(stateRef.current, sleepingIds, null))
+    }
   }
 
   // A close waiting on the user's confirmation (null = none pending).

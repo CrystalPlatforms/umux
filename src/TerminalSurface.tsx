@@ -110,10 +110,11 @@ export function TerminalSurface({
   // keystrokes are dropped (never queued: a woken process must not find a
   // typed command waiting), output rendering is PAUSED (bytes buffer in
   // order, capped, and flush into the terminal on wake, so the screen
-  // catches up byte-identically) and the Sleeping badge shows. The OS-level
-  // half of the freeze lives backend-side (pty_suspend); this prop is the
-  // UI half — and the WHOLE freeze for the backends that cannot suspend
-  // (Storestation daemon sessions, remote panels).
+  // catches up byte-identically). The OS-level half of the freeze lives
+  // backend-side (pty_suspend); this prop is the UI half — and the WHOLE
+  // freeze for the backends that cannot suspend (Storestation daemon
+  // sessions, remote panels). PO round 3: the freeze is INVISIBLE — no
+  // badge, no placeholder; the shell just switches away on Sleep.
   asleep?: boolean
   // Reports the backend PTY/SSH id assigned to this surface (v0.2 Phase 4
   // / #28): this component owns the panelId↔ptyId mapping, and the close-
@@ -732,14 +733,8 @@ export function TerminalSurface({
         ref={containerRef}
         style={{ width: '100%', height: '100%', background: '#000' }}
       />
-      {/* The Sleep badge (v2.1.0 PO round 2): a frozen panel SAYS so — the
-          quiet pill in the pane's top-left corner, next to nothing (the
-          close/zoom buttons and the agent chip own the right edge). */}
-      {asleep === true && (
-        <div className="panel-sleep" role="status">
-          Sleeping
-        </div>
-      )}
+      {/* PO round 3: the sleep wears NO badge and NO placeholder — a frozen
+          pane looks exactly like any pane; the view switches away instead. */}
       {error != null && (
         <div
           role="alert"
