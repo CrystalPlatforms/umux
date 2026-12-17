@@ -597,3 +597,81 @@ describe('the accent key (#139, v2.1.0)', () => {
     expect(readAllSettings(s)['accent']).toBe('#2f7d52')
   })
 })
+
+// --- v2.1.0 PO round 3 (#166): the bg key -------------------------------------
+//
+// The accent's value model verbatim against an INDEPENDENT field: 'default'
+// (the Rust None — the stylesheet's own surfaces) or a STRICT lowercase
+// #rrggbb the --bg-* surface family blends toward (src/appBg.ts). SET is
+// strict (junk refused naming the two valid shapes), LOAD is junk-tolerant
+// (any junk coerces to 'default', never a broken wash) — the Rust split. The
+// one thing this key adds over being a second accent: picking one NEVER
+// touches the other.
+describe('the bg key (#166, v2.1.0 PO round 3)', () => {
+  it("the default is the stylesheet's own surfaces (the Rust None)", () => {
+    expect(defaultSettings.bg).toBe('default')
+  })
+
+  it('coerceSettings: a strict lowercase hex survives; ANY junk loads as default', () => {
+    expect(coerceSettings({ bg: '#2f7d52' }).bg).toBe('#2f7d52')
+    expect(coerceSettings({ bg: 'default' }).bg).toBe('default')
+    for (const junk of ['#6AA0FF', '#6aa0f', 'blue', 42, null]) {
+      expect(coerceSettings({ bg: junk }).bg, JSON.stringify(junk)).toBe('default')
+    }
+    expect(coerceSettings({}).bg).toBe('default') // a pre-#166 file
+  })
+
+  it('junk bg never resets the other settings — the accent included', () => {
+    const loaded = coerceSettings({ accent: '#2f7d52', bg: '#NOPE', showTabFolders: true })
+    expect(loaded.bg).toBe('default')
+    expect(loaded.accent).toBe('#2f7d52')
+    expect(loaded.showTabFolders).toBe(true)
+  })
+
+  it("applySettingByKey: 'default' clears, a strict hex persists verbatim (trimmed)", () => {
+    expect(applySettingByKey('bg', 'default')).toEqual({
+      ok: true,
+      patch: { bg: 'default' },
+      value: 'default',
+    })
+    expect(applySettingByKey('bg', '#112233')).toEqual({
+      ok: true,
+      patch: { bg: '#112233' },
+      value: '#112233',
+    })
+    // The value is trimmed — a CLI hand-typing spaces still lands strict.
+    expect(applySettingByKey('bg', '  #112233  ')).toEqual({
+      ok: true,
+      patch: { bg: '#112233' },
+      value: '#112233',
+    })
+  })
+
+  it('applySettingByKey: junk is REFUSED naming the two valid shapes (strict on SET)', () => {
+    for (const junk of ['#AABBCC', 'blue', '#11223', '']) {
+      const out = applySettingByKey('bg', junk)
+      expect(out.ok, JSON.stringify(junk)).toBe(false)
+      if (!out.ok) {
+        expect(out.error.code).toBe('badParams')
+        expect(out.error.message).toContain('use default or #rrggbb')
+      }
+    }
+  })
+
+  it('the two keys are INDEPENDENT: one patch never carries the other field', () => {
+    const accentPick = applySettingByKey('accent', '#2f7d52')
+    expect(accentPick.ok).toBe(true)
+    if (accentPick.ok) expect(accentPick.patch.bg).toBeUndefined()
+    const bgPick = applySettingByKey('bg', '#112233')
+    expect(bgPick.ok).toBe(true)
+    if (bgPick.ok) expect(bgPick.patch.accent).toBeUndefined()
+  })
+
+  it('the bg key joins the CLI/app mapping and round-trips through get', () => {
+    expect(SETTING_KEYS).toContain('bg')
+    const s = { ...defaultSettings, bg: '#112233' }
+    expect(readSettingByKey(s, 'bg')).toBe('#112233')
+    expect(readSettingByKey({ ...s, bg: 'default' }, 'bg')).toBe('default')
+    expect(readAllSettings(s)['bg']).toBe('#112233')
+  })
+})
