@@ -1625,7 +1625,11 @@ describe('WorkspaceShell', () => {
       // The pre-existing tab was NOT switched to the picked shell (Auto here
       // — defaultShell null — so its surface carries no shell at all).
       expect(surfaces.filter((s) => s.dataset.shell === '')).toHaveLength(surfacesBefore)
-      expect(screen.queryByTestId('new-tab-shell-menu')).toBeNull()
+      // The exit animation (popPresence) holds the closing menu mounted for
+      // its .is-closing window — closed means released.
+      await waitFor(() =>
+        expect(screen.queryByTestId('new-tab-shell-menu')).toBeNull(),
+      )
     })
 
     // AC: clicking "+" (the shortcut rides the same wire) still spawns the
@@ -6027,8 +6031,12 @@ describe('workspace colors: the Custom color entry (issue 163 / #140)', () => {
       ),
     )
     // A pick CLOSES the menu (the shared handler's contract); the label's
-    // new state is read on the REOPENED picker.
-    expect(screen.queryByRole('menuitem', { name: /set a custom color/i })).toBeNull()
+    // new state is read on the REOPENED picker. The exit animation holds the
+    // closing menu mounted for its .is-closing window — wait for the release
+    // so the reopened picker is the only menuitem set in the DOM.
+    await waitFor(() =>
+      expect(screen.queryByRole('menuitem', { name: /set a custom color/i })).toBeNull(),
+    )
     await openColorPicker()
     expect(customRow().textContent).toContain('Custom (picked — again to clear)')
     // The input reset to the seed after the pick — the re-pick can fire again.

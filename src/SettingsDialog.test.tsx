@@ -15,7 +15,7 @@
 //  - NOT tested here: persistence and live effect (WorkspaceShell glue).
 
 import { describe, it, expect, vi } from 'vitest'
-import { render, fireEvent, screen, act } from '@testing-library/react'
+import { render, fireEvent, screen, act, waitFor } from '@testing-library/react'
 import {
   SettingsDialog,
   formatSessionClock,
@@ -302,7 +302,7 @@ describe('SettingsDialog', () => {
     }
   })
 
-  it('reports a picked shell as defaultShell=launchCommand, verbatim, and closes (#77)', () => {
+  it('reports a picked shell as defaultShell=launchCommand, verbatim, and closes (#77)', async () => {
     const onChange = vi.fn()
     const { getByTestId } = render(
       <SettingsDialog
@@ -322,7 +322,9 @@ describe('SettingsDialog', () => {
 
     expect(onChange).toHaveBeenCalledTimes(1)
     expect(onChange).toHaveBeenCalledWith({ defaultShell: '/usr/bin/fish' })
-    expect(screen.queryByTestId('shell-picker-menu')).toBeNull()
+    // The v2.1.0 exit animation (popPresence) holds the closing menu mounted
+    // for its .is-closing window — the release is what "closes" means here.
+    await waitFor(() => expect(screen.queryByTestId('shell-picker-menu')).toBeNull())
   })
 
   it('reports the Auto pick as defaultShell=null (#77)', () => {
@@ -396,7 +398,7 @@ describe('SettingsDialog', () => {
     expect(getByTestId('shell-custom-input')).toHaveFocus()
   })
 
-  it('applies the custom entry verbatim, trimmed, and closes the dialog (#77)', () => {
+  it('applies the custom entry verbatim, trimmed, and closes the dialog (#77)', async () => {
     const onChange = vi.fn()
     const { getByTestId } = render(
       <SettingsDialog
@@ -416,10 +418,11 @@ describe('SettingsDialog', () => {
 
     expect(onChange).toHaveBeenCalledTimes(1)
     expect(onChange).toHaveBeenCalledWith({ defaultShell: 'mysh --login' })
-    expect(screen.queryByTestId('shell-custom-dialog')).toBeNull()
+    // The exit animation holds the dialog mounted for its .is-closing window.
+    await waitFor(() => expect(screen.queryByTestId('shell-custom-dialog')).toBeNull())
   })
 
-  it('an empty custom command does nothing, Cancel closes without changing (#77)', () => {
+  it('an empty custom command does nothing, Cancel closes without changing (#77)', async () => {
     const onChange = vi.fn()
     const { getByTestId } = render(
       <SettingsDialog
@@ -439,10 +442,11 @@ describe('SettingsDialog', () => {
 
     fireEvent.click(getByTestId('shell-custom-cancel'))
     expect(onChange).not.toHaveBeenCalled()
-    expect(screen.queryByTestId('shell-custom-dialog')).toBeNull()
+    // The exit animation holds the dialog mounted for its .is-closing window.
+    await waitFor(() => expect(screen.queryByTestId('shell-custom-dialog')).toBeNull())
   })
 
-  it('Escape inside the Custom dialog closes only the dialog (#77)', () => {
+  it('Escape inside the Custom dialog closes only the dialog (#77)', async () => {
     const onClose = vi.fn()
     const onChange = vi.fn()
     const { getByTestId } = render(
@@ -458,7 +462,8 @@ describe('SettingsDialog', () => {
     fireEvent.click(getByTestId('shell-custom-item'))
     fireEvent.keyDown(window, { key: 'Escape' })
 
-    expect(screen.queryByTestId('shell-custom-dialog')).toBeNull()
+    // The exit animation holds the dialog mounted for its .is-closing window.
+    await waitFor(() => expect(screen.queryByTestId('shell-custom-dialog')).toBeNull())
     expect(onChange).not.toHaveBeenCalled()
     expect(onClose).not.toHaveBeenCalled()
   })
@@ -1493,7 +1498,7 @@ describe('SettingsDialog Core Session (#114)', () => {
 
   // The macOS switch ON opens the length dialog with the default offered;
   // applying reports start with SECONDS (the CLI grammar parsed locally).
-  it('the macOS switch opens the length dialog with the default offered; applying reports start', () => {
+  it('the macOS switch opens the length dialog with the default offered; applying reports start', async () => {
     setPlatform('MacIntel')
     try {
       const handlers = sessionProps()
@@ -1505,7 +1510,8 @@ describe('SettingsDialog Core Session (#114)', () => {
       fireEvent.click(getByTestId('core-session-apply'))
       expect(handlers.onSessionStart).toHaveBeenCalledTimes(1)
       expect(handlers.onSessionStart).toHaveBeenCalledWith(7200)
-      expect(queryByTestId('core-session-dialog')).toBeNull()
+      // The exit animation holds the dialog mounted for its .is-closing window.
+      await waitFor(() => expect(queryByTestId('core-session-dialog')).toBeNull())
     } finally {
       restorePlatform()
     }
@@ -1531,19 +1537,22 @@ describe('SettingsDialog Core Session (#114)', () => {
 
   // Cancel backs out without starting anything (the one-reflex rule: Escape
   // closes ONLY the dialog).
-  it('cancel and Escape back out of the length dialog without starting a session', () => {
+  it('cancel and Escape back out of the length dialog without starting a session', async () => {
     setPlatform('MacIntel')
     try {
       const handlers = sessionProps()
       const { getByTestId, queryByTestId } = renderCoreView({ platform: 'MacIntel', handlers })
       fireEvent.click(getByTestId('toggle-core-session'))
       fireEvent.click(getByTestId('core-session-cancel'))
-      expect(queryByTestId('core-session-dialog')).toBeNull()
+      // The exit animation holds the dialog mounted for its .is-closing
+      // window — the release must land BEFORE the reopen below (the same
+      // element flips back to its enter state instead of stacking).
+      await waitFor(() => expect(queryByTestId('core-session-dialog')).toBeNull())
       expect(handlers.onSessionStart).not.toHaveBeenCalled()
 
       fireEvent.click(getByTestId('toggle-core-session'))
       fireEvent.keyDown(window, { key: 'Escape' })
-      expect(queryByTestId('core-session-dialog')).toBeNull()
+      await waitFor(() => expect(queryByTestId('core-session-dialog')).toBeNull())
       expect(handlers.onSessionStart).not.toHaveBeenCalled()
       // The Core view itself survived — Escape was the dialog's key only.
       expect(getByTestId('toggle-core-session')).toBeTruthy()
@@ -1798,8 +1807,36 @@ describe('SettingsDialog: Accent color section (#139, v2.1.0)', () => {
         onClose={() => {}}
       />,
     )
+    // v2.1.0 PO round (#166): the picker moved OFF the main settings page
+    // onto its own screen — the entry button opens it (the view swap fully
+    // replaces the page, Storestation/Core/Livebar-style). Testids unchanged.
+    fireEvent.click(view.getByTestId('accent-open'))
     return { ...view, onChange }
   }
+
+  // The dedicated screen's navigation contract (the reset-open pattern):
+  // the entry button opens it, it REPLACES the settings page, Back returns.
+  it('the entry button opens the dedicated screen; Back returns to main', () => {
+    const { getByTestId, queryByTestId } = render(
+      <SettingsDialog
+        settings={defaultSettings}
+        onChange={() => {}}
+        onClose={() => {}}
+      />,
+    )
+    expect(queryByTestId('accent-section')).toBeNull()
+
+    fireEvent.click(getByTestId('accent-open'))
+
+    expect(getByTestId('settings-back')).toBeTruthy()
+    expect(getByTestId('accent-section')).toBeTruthy()
+    // The accent screen REPLACES the settings page.
+    expect(queryByTestId('toggle-notifications')).toBeNull()
+
+    fireEvent.click(getByTestId('settings-back'))
+    expect(queryByTestId('accent-section')).toBeNull()
+    expect(getByTestId('toggle-notifications')).toBeTruthy()
+  })
 
   it('renders the section as a radiogroup with the eight palette swatches', () => {
     const { getByTestId, getByRole } = renderAccent()
