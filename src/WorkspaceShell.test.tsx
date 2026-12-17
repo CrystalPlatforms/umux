@@ -99,6 +99,15 @@ const winMock = {
     winMock.closeRequested = handler
     return Promise.resolve(() => {})
   },
+  // v2.1.0 PO round 5: the unread glow reads the window focus through
+  // onFocusChanged. The mock just captures the handler (no test fires it —
+  // the shell boots with focused=true, the same "window on top" default the
+  // real app assumes at launch).
+  focusChanged: null as ((e: { payload: boolean }) => void) | null,
+  onFocusChanged: (handler: (e: { payload: boolean }) => void) => {
+    winMock.focusChanged = handler
+    return Promise.resolve(() => {})
+  },
 }
 vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => winMock,

@@ -13,7 +13,7 @@
 // UI glue verified by Adam on Ubuntu/Wayland; the testable core lives in
 // ./workspaces (pure state) and the Rust WorkspaceStore (persistence).
 
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { emit, listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -206,6 +206,11 @@ import {
 // re-picking the node's current color always fires change (the shared toggle
 // then clears it — exactly the palette rows' "again to clear" semantics).
 const CUSTOM_COLOR_SEED = '#6aa0ff'
+
+/// The empty "viewed panels" set (v2.1.0 PO round 5): the window is in the
+/// background (or nothing is open), so NOTHING counts as viewed and every
+/// mark renders. A stable identity keeps the consumers' memo deps quiet.
+const EMPTY_VIEWED: ReadonlySet<string> = new Set()
 
 /// Render-only name truncation (PO round 4): a DISPLAYED label longer than
 /// `max` characters shows the first `max` plus an ellipsis. Storage never
@@ -3533,11 +3538,31 @@ export function WorkspaceShell() {
   // The pure model in unreadMarkers.ts, fed by the SAME signals the machines
   // consume: status transitions (already diffed — per-chunk calls never
   // reach the state update), real presence flips, and the "viewed" inputs
-  // (focus / typing / activation). Window focus is not an input anywhere —
-  // an alt-tab can never clear a marker (PRD assumption).
+  // (focus / typing / activation / the viewed tab).
+  // v2.1.0 PO round 5: the OS window focus IS a viewed input now — a glow may
+  // only light on panels the user is NOT looking at, and looking at a tab
+  // requires the window to be on top. An alt-tab away marks everything
+  // (exactly the pre-round behavior); coming back re-enters "viewed".
   const [unread, setUnread] = useState<UnreadMarkers>(initialUnreadMarkers)
   const unreadRef = useRef(unread)
   unreadRef.current = unread
+  // Whether the umux window holds the OS focus (tauri://focus, tauri://blur).
+  // True at boot — the window that just launched is on top; a first event
+  // corrects us if it was not. The ref mirrors the state for the mark-time
+  // read inside applySignal (which must not re-subscribe per render).
+  const [windowFocused, setWindowFocused] = useState(true)
+  const windowFocusedRef = useRef(windowFocused)
+  windowFocusedRef.current = windowFocused
+  useEffect(() => {
+    let disposed = false
+    const unlistenP = getCurrentWindow().onFocusChanged(({ payload }) => {
+      if (!disposed) setWindowFocused(payload)
+    })
+    return () => {
+      disposed = true
+      void unlistenP.then((fn) => fn())
+    }
+  }, [])
   // Presence (model v2), kept as a NAME map for the Agents View (#128,
   // v2.0.0): panelId -> the known AI CLI's canonical name. The machines only
   // ever see the boolean (applySignal 'presence'); the NAME lands here from
@@ -3546,14 +3571,20 @@ export function WorkspaceShell() {
   const [presence, setPresence] = useState<Record<string, string>>({})
   const presenceRef = useRef(presence)
   presenceRef.current = presence
-  // "Currently viewed" = the focused panel of the ACTIVE tab of the ACTIVE
-  // workspace — the panel that visibly owns the keyboard (activePanelOf's
-  // first-panel fallback covers the boot state). Only this panel may never
-  // carry a marker; background tabs / other workspaces are unviewed no
-  // matter what the OS window is doing.
+  // "Currently viewed" (v2.1.0 PO round 5) = the OS window is focused AND the
+  // panel belongs to the ACTIVE tab of the ACTIVE workspace — the whole
+  // on-screen split counts (which pane owns the keyboard is irrelevant: a
+  // completion landing in a side-by-side pane is as seen as one landing in
+  // the focused pane). Background tabs / other workspaces stay unviewed, and
+  // an UNFOCUSED window means nothing is viewed — marks accrue exactly as
+  // they did whenever the user was not looking.
   const isViewedPanel = useCallback((panelId: string): boolean => {
+    if (!windowFocusedRef.current) return false
     const s = stateRef.current
-    return s.activeId != null && activePanelOf(s, s.activeId) === panelId
+    if (s.activeId == null) return false
+    const tab = activeTabOf(s, s.activeId)
+    if (tab == null) return false
+    return leafIds(tab.layout).includes(panelId)
   }, [])
   const applySignal = useCallback(
     (
@@ -3759,17 +3790,37 @@ export function WorkspaceShell() {
     }
   }, [state.activeId, applySignal])
 
-  // Viewing clears markers (#56): whenever the rendered active panel changes
-  // — workspace switch, tab switch, panel focus — the panel that BECAME the
-  // viewed one drops its marker. This is the structural twin of the explicit
-  // focus/input clears in applySignal: it also covers activations that fire
-  // no per-panel signal, and is idempotent for the unchanged case.
+  // Viewing clears markers (#56; v2.1.0 PO round 5): whenever the viewed tab
+  // changes — workspace switch, tab switch, panel focus — or the window
+  // REGAINS focus, EVERY panel of the tab that became the viewed one drops
+  // its marker: the whole on-screen split is seen at once, not just the
+  // keyboard owner. This is the structural twin of the explicit focus/input
+  // clears in applySignal: it also covers activations that fire no per-panel
+  // signal, and is idempotent for the unchanged case (notePanelViewed returns
+  // the same record when nothing is marked).
   const viewedPanelId =
     state.activeId != null ? activePanelOf(state, state.activeId) : null
+  // The set behind every RENDERED unread answer (v2.1.0 PO round 5): the
+  // leaves of the active tab of the active workspace while the window is
+  // focused, empty otherwise. Single source for the pane ring, tab badge,
+  // sidebar badge, Agents View rows and the Livebar.
+  const viewedPanels = useMemo<ReadonlySet<string>>(() => {
+    if (!windowFocused || state.activeId == null) return EMPTY_VIEWED
+    const tab = activeTabOf(state, state.activeId)
+    if (tab == null) return EMPTY_VIEWED
+    return new Set(leafIds(tab.layout))
+  }, [windowFocused, state])
   useEffect(() => {
-    if (viewedPanelId == null) return
-    setUnread((m) => notePanelViewed(m, viewedPanelId))
-  }, [viewedPanelId])
+    if (!windowFocused || viewedPanelId == null) return
+    const s = stateRef.current
+    const tab = s.activeId != null ? activeTabOf(s, s.activeId) : null
+    if (tab == null) return
+    setUnread((m) => {
+      let next = m
+      for (const pid of leafIds(tab.layout)) next = notePanelViewed(next, pid)
+      return next
+    })
+  }, [windowFocused, viewedPanelId])
 
   // --- Agents View data model (#128, v2.0.0 / plan F3) -----------------------
   //
@@ -3792,13 +3843,14 @@ export function WorkspaceShell() {
           lastSignalAt: unreadRef.current.lastSignalAt,
           unread: unreadRef.current,
           viewedPanelId,
+          viewedPanels,
           sessionRestoreEnabled: settingsRef.current.sessionRestoreEnabled,
         },
         performance.now(),
       ),
     )
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, statuses, presence, unread, viewedPanelId, settings.sessionRestoreEnabled])
+  }, [state, statuses, presence, unread, viewedPanelId, viewedPanels, settings.sessionRestoreEnabled])
   // Rows spanning more than one workspace show WHICH workspace each row
   // sits in (F5's rendering rule); a single-workspace set drops the column.
   const agentsSpanWorkspaces =
@@ -4708,7 +4760,7 @@ export function WorkspaceShell() {
                             render from. A badge, NOT a status chip: chips
                             keep their own block below. */}
                         {panelIdsOf(state, entry.workspace.id).some((pid) =>
-                          unreadVisible(unread, pid, statuses[pid], viewedPanelId === pid),
+                          unreadVisible(unread, pid, statuses[pid], viewedPanels.has(pid)),
                         ) && (
                           <span
                             className="row-unread-badge"
@@ -5048,10 +5100,13 @@ export function WorkspaceShell() {
                     // Tab unread badge (#56): any of the tab's panes is
                     // unread — the mark, the live needs-attention status and
                     // the not-viewed answer all read from the same pure rule
-                    // the pane ring uses. A badge, NOT a status chip (the
-                    // chips stay on the workspace rows, #37 rule).
+                    // the pane ring uses (v2.1.0 PO round 5: the viewed set =
+                    // the active tab of the active workspace while the window
+                    // is focused, so the badge hides the moment the user is
+                    // IN the tab). A badge, NOT a status chip (the chips stay
+                    // on the workspace rows, #37 rule).
                     const tabUnread = leafIds(tab.layout).some((pid) =>
-                      unreadVisible(unread, pid, statuses[pid], tabActive && ws.id === state.activeId && activePanelOf(state, ws.id) === pid),
+                      unreadVisible(unread, pid, statuses[pid], viewedPanels.has(pid)),
                     )
                     return (
                       <div
@@ -5416,15 +5471,17 @@ export function WorkspaceShell() {
                         statuses={statuses}
                         statusEnabled={settings.agentStatusEnabled}
                         restartToken={restartTokens[tab.id] ?? 0}
-                        // Unread ring (#56): viewed = the focused pane of the
-                        // ACTIVE tab of the ACTIVE workspace — exactly this
-                        // surface's own two props.
+                        // Unread ring (#56; v2.1.0 PO round 5): viewed = the
+                        // ACTIVE tab of the ACTIVE workspace while the window
+                        // is focused — the whole on-screen split, not just the
+                        // pane that owns the keyboard. The same set every
+                        // badge and row reads.
                         isPanelUnread={(panelId) =>
                           unreadVisible(
                             unread,
                             panelId,
                             statuses[panelId],
-                            isActive && activePanelOf(state, ws.id) === panelId,
+                            viewedPanels.has(panelId),
                           )
                         }
                         // Sleep (v2.1.0 PO round 4, ref #162): the shell's

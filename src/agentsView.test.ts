@@ -52,6 +52,7 @@ function inputs(overrides: Partial<AgentsViewInputs> = {}): AgentsViewInputs {
     lastSignalAt: {},
     unread: initialUnreadMarkers(),
     viewedPanelId: null,
+    viewedPanels: new Set<string>(),
     sessionRestoreEnabled: false,
     ...overrides,
   }
@@ -308,7 +309,7 @@ describe('reconcileAgentsView — unread underline', () => {
     unread = noteStatusTransition(unread, 'p-1', 'needs-attention', false, 900)
     const next = reconcileAgentsView(
       emptyAgentsView,
-      inputs({ statuses: { 'p-1': 'needs-attention' }, unread, viewedPanelId: 'p-1' }),
+      inputs({ statuses: { 'p-1': 'needs-attention' }, unread, viewedPanels: new Set(['p-1']) }),
       1000,
     )
     expect(next.rows[0].unread).toBe(false)
