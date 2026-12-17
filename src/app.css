@@ -296,7 +296,13 @@ body {
 }
 
 .icon-btn:active {
-  background: var(--bg-sidebar-active);
+  /* Pressed reads on a 26px ghost button (v2.1.0 PO round 2, issue 162): the
+     hover tone and the old active tone were near-identical dark grays, so
+     the issue 162 squeeze (sub-pixel at this size) was the only feedback and
+     the top-bar presses felt dead. The wash now steps to the clearly darker
+     input-well tone — the same instant highlight + spring squeeze pair
+     every other control shows. */
+  background: var(--bg-input);
   transform: scale(var(--press-scale));
 }
 
@@ -328,7 +334,10 @@ body {
 }
 
 .mute-button:active {
-  background: var(--bg-sidebar-active);
+  /* Same pressed-wash step as .icon-btn (v2.1.0 PO round 2, issue 162): a clearly
+     darker tone under the issue 162 squeeze, so the bell's press reads like
+     every other control's. */
+  background: var(--bg-input);
   transform: scale(var(--press-scale));
 }
 
