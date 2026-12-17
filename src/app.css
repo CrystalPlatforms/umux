@@ -2164,6 +2164,13 @@ body.is-dragging * {
   flex-shrink: 0;
 }
 
+/* The picker standing alone on the dedicated Accent screen (v2.1.0 PO
+   round, #166 — the section's own view, the Livebar pattern): a little
+   breathing room below the label row, matching the configurator's rhythm. */
+.accent-picker--page {
+  padding: 4px 2px 10px;
+}
+
 .accent-swatch {
   display: inline-flex;
   align-items: center;
