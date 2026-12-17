@@ -3251,19 +3251,6 @@ export function WorkspaceShell() {
       void invoke<boolean>('pty_suspend', { id: entry.id }).catch(() => {})
     }
   }, [])
-  /// Sleep ONE tab (the tab menu): suspend its panels, then the SAME closeTab
-  /// the Close tab entry runs — the tab leaves the bar, activation falls to
-  /// the closeTab neighbor, and a workspace's last tab stays (the menu entry
-  /// is disabled there, exactly like Close tab).
-  const sleepTabFromMenu = (workspaceId: string, tabId: string) => {
-    setMenu(null)
-    const ws = stateRef.current.workspaces.find((w) => w.id === workspaceId)
-    const tab = ws?.tabs?.find((t) => t.id === tabId)
-    if (tab == null) return
-    suspendPanels(leafIds(tab.layout))
-    persist(closeTab(stateRef.current, workspaceId, tabId))
-    void snapshotAndPersist()
-  }
   /// Sleep the selected TABS (the batch tab menu): suspend every selected
   /// tab's panels, then the SAME closeTabs the Close selected entry runs —
   /// per-tab guards intact ("a workspace keeps at least one tab"), selection
@@ -5984,8 +5971,10 @@ export function WorkspaceShell() {
           )}
           {/* Tab-scoped actions (#37 follow-up): the menu opened from a
               TERMINAL TAB offers the tab's own actions — rename, pin, close —
-              plus the splits (they target the tab's active panel). The
-              workspace-list actions below stay hidden here. */}
+              plus the splits (they target the tab's active panel). NO Sleep
+              entry (v2.1.0 PO round 5): Sleep lives only in the selection
+              (batch) and workspace menus. The workspace-list actions below
+              stay hidden here. */}
           {menuRender.tabId != null &&
             menuRender.workspaceId != null &&
             !showTabBatch &&
@@ -5995,10 +5984,6 @@ export function WorkspaceShell() {
               const tab = ws?.tabs?.[index]
               const pinned = tab?.pinned === true
               const only = (ws?.tabs ?? []).length <= 1
-              // Locals for the Sleep handler (the outer guard already
-              // narrowed these; closures need plain non-null values).
-              const menuWsId = menuRender.workspaceId ?? ''
-              const menuTabId = menuRender.tabId ?? ''
               // Separate (#121): meaningful only while the tab HOLDS a split.
               const separable = tab != null && leafIds(tab.layout).length > 1
               return (
@@ -6088,28 +6073,6 @@ export function WorkspaceShell() {
                   >
                     <IconRefresh />
                     Restart terminal
-                  </button>
-                  <div className="menu-separator" />
-                  <button
-                    className="menu-item"
-                    role="menuitem"
-                    // Sleep (v2.1.0 PO round 4, ref #162): Sleep IS Close —
-                    // the tab leaves the bar and the view exactly like Close
-                    // tab, the panels' PTYs only stay SUSPENDED underneath.
-                    // No flip, no Wake anywhere: a slept tab is gone. The
-                    // workspace's LAST tab disables it exactly like Close
-                    // tab — closeTab would keep the tab, and a suspended
-                    // panel must never stay reachable.
-                    disabled={only}
-                    title={
-                      only
-                        ? 'A workspace keeps at least one terminal'
-                        : 'Suspends every terminal of this tab and closes it like Close'
-                    }
-                    onClick={() => sleepTabFromMenu(menuWsId, menuTabId)}
-                  >
-                    <IconMoonStars />
-                    Sleep tab
                   </button>
                   <button
                     className="menu-item danger"
