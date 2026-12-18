@@ -556,7 +556,7 @@ describe("umux landing page — roadmap (Issue #91, Phase 9)", () => {
     it("lists every shipped release up to the current one", () => {
         // The full release history in one short line per version — from the
         // first feature release to the current one. Exactly ONE entry may
-        // be marked current, and it must be v2.0.0 (umux Livebar).
+        // be marked current, and it must be v2.0.1 (the Windows ports fix).
         const doc = parse();
         const roadmap = doc.querySelector("section.roadmap#roadmap");
         expect(roadmap, "roadmap section missing").toBeTruthy();
@@ -578,6 +578,7 @@ describe("umux landing page — roadmap (Issue #91, Phase 9)", () => {
             "v1.8.6",
             "v1.9.0",
             "v2.0.0",
+            "v2.0.1",
         ]) {
             expect(text, `shipped version ${version} missing`).toContain(version);
         }
@@ -592,7 +593,7 @@ describe("umux landing page — roadmap (Issue #91, Phase 9)", () => {
         const items = [...roadmap!.querySelectorAll(".timeline-item")];
         const current = items.filter((i) => i.classList.contains("now"));
         expect(current, "exactly one roadmap entry may be current").toHaveLength(1);
-        expect(current[0]?.textContent ?? "").toMatch(/v2\.0\.0/);
+        expect(current[0]?.textContent ?? "").toMatch(/v2\.0\.1/);
     });
 
     it("lists every planned release without drowning in detail", () => {
