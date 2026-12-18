@@ -3088,6 +3088,95 @@ mod tests {
         );
     }
 
+    // --- v2.1.0 PO round 6: the viewed-panel notification gate -------------
+
+    // A panel the user is LOOKING AT (window focused + its tab on screen)
+    // skips ONLY the desktop notification: parsing, the passthrough and the
+    // completion event are untouched — the exact contract `suppress=true`
+    // encodes, mirroring the mute gate above. The renderer's status machine
+    // and unread glow still hear about the completion.
+    #[test]
+    fn viewed_panel_suppresses_only_the_notification() {
+        let (svc, rec) = wiring_service();
+        let mut parser = OscParser::new();
+        let bytes: Vec<u8> = [0x1b, b']', b'9', b';', b'h', b'i', 0x07].to_vec();
+
+        let result = process_pty_chunk(&mut parser, &svc, &PanelOrigin::default(), 0, true, &bytes);
+
+        assert!(
+            rec.calls.lock().unwrap().is_empty(),
+            "a viewed panel fires no desktop notification"
+        );
+        assert!(
+            result.passthrough.is_empty(),
+            "OSC bytes still stripped from passthrough when suppressed"
+        );
+        assert_eq!(
+            result.events.len(),
+            1,
+            "completion signal still routed for a viewed panel"
+        );
+    }
+
+    // The other side of the gate: a panel NOT in the viewed set (another tab,
+    // another workspace) notifies as before — `suppress=false` is the plain
+    // pre-round behavior. The same false answers an EMPTY published snapshot,
+    // which is what an unfocused/minimized window publishes: background
+    // completions always fire.
+    #[test]
+    fn unviewed_panel_notifies_as_before() {
+        let (svc, rec) = wiring_service();
+        let mut parser = OscParser::new();
+        let bytes: Vec<u8> = [0x1b, b']', b'9', b';', b'h', b'i', 0x07].to_vec();
+
+        let result = process_pty_chunk(&mut parser, &svc, &PanelOrigin::default(), 0, false, &bytes);
+
+        let calls = rec.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1, "an unviewed panel notifies");
+        assert!(calls[0].1.contains("hi"), "body carries the message");
+        assert_eq!(result.events.len(), 1);
+    }
+
+    // Local PTY ids and SSH ids are DISJOINT id spaces (SshManager mints its
+    // own from 0) — one flat set would cross-suppress a completion in SSH
+    // panel 3 because local panel 3 is on screen. The snapshot travels as two
+    // lists behind one lock, and a later `set` REPLACES both lists (the
+    // frontend always publishes the full snapshot — never a merge). The same
+    // boolean answers the reader thread's post bookkeeping: a suppressed ping
+    // must not look posted, so `notification_posted` is gated by the very
+    // `!is_muted() && !suppress` where `suppress` is this snapshot's answer
+    // (the thread body itself is the live wiring — HITL, as with mute).
+    #[test]
+    fn viewed_panels_keep_local_and_remote_spaces_disjoint_and_replace_atomically() {
+        let viewed = ViewedPanels::default();
+        viewed.set(vec![3], vec![7]);
+
+        assert!(viewed.is_viewed(false, 3), "local id 3 viewed");
+        assert!(!viewed.is_viewed(true, 3), "local 3 must not leak into the remote space");
+        assert!(viewed.is_viewed(true, 7), "remote id 7 viewed");
+        assert!(!viewed.is_viewed(false, 7), "remote 7 must not leak into the local space");
+
+        // Replacement, not merge: the next snapshot speaks for itself.
+        viewed.set(vec![], vec![]);
+        assert!(!viewed.is_viewed(false, 3), "old local id cleared by the new snapshot");
+        assert!(!viewed.is_viewed(true, 7), "old remote id cleared by the new snapshot");
+    }
+
+    // The snapshot boots EMPTY and an unfocused window publishes empty lists:
+    // an empty set must never gate — background completions always notify.
+    #[test]
+    fn empty_viewed_set_suppresses_nothing() {
+        let viewed = ViewedPanels::default();
+        assert!(!viewed.is_viewed(false, 0), "boot: nothing is on screen");
+        assert!(!viewed.is_viewed(true, 0));
+
+        viewed.set(vec![], vec![]);
+        assert!(
+            !viewed.is_viewed(false, 5) && !viewed.is_viewed(true, 5),
+            "an empty snapshot (unfocused/minimized window) suppresses nothing"
+        );
+    }
+
     // The per-OS config-directory + migration tests moved with their code to
     // the store_core crate (#58): store_core/src/paths.rs.
 

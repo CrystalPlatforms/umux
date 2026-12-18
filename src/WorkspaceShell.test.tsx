@@ -6331,3 +6331,146 @@ describe('the unread glow follows the window focus (v2.1.0, ref #56)', () => {
     )
   })
 })
+
+// --- The shell publishes the viewed panels to the backend (v2.1.0 PO round 6, ref #56) ---
+//
+// The desktop-notification send decision lives in the backend's poster
+// threads, which know only backend handle ids — never which tab is on
+// screen. The shell derives the viewed set with the unread-glow's rule
+// (window focused + the active tab of the active workspace — never a second
+// definition) and publishes the matching handles through `set_viewed_panels`
+// as TWO disjoint id lists (local PTY ids / SSH ids). Empty lists — a
+// background window, nothing open — suppress nothing.
+describe('the shell publishes the viewed panels (v2.1.0 PO round 6)', () => {
+  const seedOnePanel = () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_settings') return Promise.resolve({})
+      if (cmd === 'load_workspaces')
+        return Promise.resolve({
+          workspaces: [
+            {
+              id: 'ws-1',
+              name: 'alpha',
+              panels: [{ id: 'p-1' }],
+              tabs: [{ id: 't-1', name: 'main', layout: { kind: 'leaf', id: 'p-1' } }],
+            },
+          ],
+        })
+      return Promise.resolve(undefined)
+    })
+  }
+
+  it('publishes the viewed tab handle ids (local 42) while the window is focused', async () => {
+    surfacesReportHandles = true
+    seedOnePanel()
+    render(<WorkspaceShell />)
+    await screen.findByTestId('panel-ws-1')
+
+    // The surface reported its backend handle (onOpened(42)); the shell is
+    // focused and p-1 is the active tab's leaf — the published snapshot maps
+    // it into the LOCAL id space, the remote list stays empty.
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith('set_viewed_panels', {
+        localIds: [42],
+        remoteIds: [],
+      }),
+    )
+  })
+
+  it('publishes empty lists once the window drops to the background (nothing viewed)', async () => {
+    surfacesReportHandles = true
+    seedOnePanel()
+    render(<WorkspaceShell />)
+    await screen.findByTestId('panel-ws-1')
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith('set_viewed_panels', {
+        localIds: [42],
+        remoteIds: [],
+      }),
+    )
+
+    // The window drops to the background: the viewed set empties and the
+    // next snapshot suppresses nothing (backend completions always fire).
+    act(() => winMock.focusChanged?.({ payload: false }))
+    await waitFor(() => {
+      const calls = invokeMock.mock.calls.filter(([cmd]) => cmd === 'set_viewed_panels')
+      expect(calls.length).toBeGreaterThan(1)
+      expect(calls[calls.length - 1]).toEqual([
+        'set_viewed_panels',
+        { localIds: [], remoteIds: [] },
+      ])
+    })
+  })
+})
+
+// --- The waiting ping follows the viewed rule (v2.1.0 PO round 6, #76 follow-up) ---
+//
+// A tick-only entry into needs-attention (a known AI CLI quiet in the panel)
+// desktop-pings ONCE — unless the panel is being LOOKED at (the same
+// viewedPanels set the unread glow reads and the backend publish sends).
+// The machine is driven the real way: surfaces report handles, the presence
+// poll answers "claude", and two seconds of quiet later the 500ms tick
+// raises needs-attention. Real timers on purpose — the glue owns the clock
+// (the machine itself is pure and unit-tested in agentStatus.test.ts).
+describe('the waiting ping follows the viewed rule (v2.1.0 PO round 6)', () => {
+  const seedWaitingPanel = () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_settings') return Promise.resolve({ agentStatusEnabled: true })
+      if (cmd === 'load_workspaces')
+        return Promise.resolve({
+          workspaces: [
+            {
+              id: 'ws-1',
+              name: 'alpha',
+              panels: [{ id: 'p-1' }],
+              tabs: [{ id: 't-1', name: 'main', layout: { kind: 'leaf', id: 'p-1' } }],
+            },
+          ],
+        })
+      if (cmd === 'panel_processes')
+        return Promise.resolve([{ panelId: 'p-1', process: 'claude' }])
+      return Promise.resolve(undefined)
+    })
+  }
+
+  // The row chip is the non-vacuous witness that the machine REALLY entered
+  // needs-attention on a tick (AgentStatusIndicator's needs-attention text).
+  const chipSaysNeedsInput = () =>
+    screen.queryAllByRole('status').some((el) => el.textContent === 'Needs Input')
+
+  it('a waiting entry on the VIEWED panel lights the chip but fires no banner', async () => {
+    surfacesReportHandles = true
+    seedWaitingPanel()
+    render(<WorkspaceShell />)
+    await screen.findByTestId('panel-ws-1')
+
+    await waitFor(() => expect(chipSaysNeedsInput()).toBe(true), {
+      timeout: 12000,
+      interval: 250,
+    })
+    expect(
+      invokeMock.mock.calls.some(([cmd]) => cmd === 'notify_panel_needs_input'),
+    ).toBe(false)
+  })
+
+  it('the same wait with the window in the background fires the banner', async () => {
+    surfacesReportHandles = true
+    seedWaitingPanel()
+    render(<WorkspaceShell />)
+    await screen.findByTestId('panel-ws-1')
+
+    // Background: nothing is viewed, the gate never applies.
+    act(() => winMock.focusChanged?.({ payload: false }))
+    await waitFor(
+      () =>
+        expect(
+          invokeMock.mock.calls.some(([cmd]) => cmd === 'notify_panel_needs_input'),
+        ).toBe(true),
+      { timeout: 12000, interval: 250 },
+    )
+    const ping = invokeMock.mock.calls.find(([cmd]) => cmd === 'notify_panel_needs_input')
+    expect(ping?.[1]).toEqual({
+      target: expect.objectContaining({ panelId: 'p-1', workspaceId: 'ws-1', tabId: 't-1' }),
+    })
+  })
+})
