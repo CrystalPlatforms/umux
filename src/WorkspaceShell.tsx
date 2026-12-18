@@ -3203,6 +3203,12 @@ export function WorkspaceShell() {
   // backend-handle map is filled by each surface's onOpened report.
   type PtyEntry = { kind: 'local' | 'ssh'; id: number }
   const ptyIdsRef = useRef<Map<string, PtyEntry>>(new Map())
+  // v2.1.0 PO round 6: bumped on every shell-open report so the viewed-set
+  // publisher (below, beside viewedPanels) re-runs — a panel split into the
+  // CURRENTLY viewed tab gains its backend handle AFTER the layout leaf
+  // exists, and the published handle list must catch up or a completion
+  // landing in the brand-new panel would still ping.
+  const [viewedPubTick, setViewedPubTick] = useState(0)
   // Trailing debounce so a burst of openings (boot with several tabs, a split)
   // collapses into ONE snapshot — event-driven (fires on shells REPORTING
   // open), never a poll. This is also what makes branch labels (#41) appear
@@ -3212,6 +3218,10 @@ export function WorkspaceShell() {
   const notePanelOpened = useCallback(
     (panelId: string, ptyId: number, remote: boolean) => {
       ptyIdsRef.current.set(panelId, { kind: remote ? 'ssh' : 'local', id: ptyId })
+      // v2.1.0 PO round 6: the handle map just moved — republish the viewed
+      // set so a panel opened into the viewed tab is covered from its first
+      // byte (the publisher reads this map; the layout alone can't see it).
+      setViewedPubTick((t) => t + 1)
       if (openSnapshotTimer.current != null) {
         window.clearTimeout(openSnapshotTimer.current)
       }
@@ -3797,6 +3807,29 @@ export function WorkspaceShell() {
     if (tab == null) return EMPTY_VIEWED
     return new Set(leafIds(tab.layout))
   }, [windowFocused, state])
+  // The ref mirror for read-at-event-time consumers (the waiting-ping gate in
+  // the tick loop — same pattern as unreadRef/windowFocusedRef).
+  const viewedPanelsRef = useRef(viewedPanels)
+  viewedPanelsRef.current = viewedPanels
+  // v2.1.0 PO round 6 — "Wycisz tylko oglądany panel": the desktop-notification
+  // send decision lives in the backend's poster threads, which know only
+  // backend handle ids — never which tab is on screen. This publishes the
+  // viewed set (the SAME viewedPanels every unread badge reads — 377e9d0's
+  // rule, not a second definition) as handle ids. Empty lists — an
+  // unfocused/minimized window, nothing open — suppress nothing, so
+  // background completions always fire. Local and SSH ids are disjoint id
+  // spaces (SshManager mints its own), so they travel as two lists.
+  // `viewedPubTick` covers the split-into-the-viewed-tab race: the handle
+  // lands after the layout leaf, and notePanelOpened bumps it.
+  useEffect(() => {
+    const local: number[] = []
+    const remote: number[] = []
+    for (const pid of viewedPanels) {
+      const entry = ptyIdsRef.current.get(pid)
+      if (entry != null) (entry.kind === 'ssh' ? remote : local).push(entry.id)
+    }
+    void invoke('set_viewed_panels', { localIds: local, remoteIds: remote }).catch(() => {})
+  }, [viewedPanels, viewedPubTick])
   useEffect(() => {
     if (!windowFocused || viewedPanelId == null) return
     const s = stateRef.current
@@ -3983,7 +4016,14 @@ export function WorkspaceShell() {
             const ws = stateRef.current
             const origin = panelOriginOf(ws, panelId)
             const loc = panelLocationOf(ws, panelId)
-            if (origin != null && loc != null) {
+            // v2.1.0 PO round 6: the waiting ping is a desktop notification
+            // about ONE panel, so the same "looking at it" rule gates it: a
+            // panel of the viewed tab (focused window) fires no banner — the
+            // user is staring at the very state the ping would announce. An
+            // unfocused window's EMPTY viewed set never gates, so background
+            // panels always ping (the completion path's backend gate applies
+            // the identical rule via the published handle ids).
+            if (origin != null && loc != null && !viewedPanelsRef.current.has(panelId)) {
               // The banner carries WHERE it came from: labels for the body,
               // ids for click-to-navigate (#76 follow-up).
               void invoke('notify_panel_needs_input', {

@@ -31,9 +31,10 @@ use store_core::paths::{config_dir, config_path, legacy_config_dir, migrate_lega
 use store_core::settings_store::{settings_fallback_warning, Settings, SettingsStore};
 use store_core::workspace_store::{fallback_warning, Group, Workspace, WorkspaceData, WorkspaceStore};
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -54,6 +55,54 @@ use pty_service::process_name;
 /// shared (via Arc) with every panel's NotificationService, so a single toggle
 /// silences notifications across the whole app. `false` = audible (default).
 type MuteFlag = Arc<AtomicBool>;
+
+/// The panels the user is currently LOOKING at, as backend handle ids
+/// (v2.1.0 PO round 6). The frontend derives the set with the unread-glow
+/// rule (377e9d0: the leaves of the ACTIVE tab of the ACTIVE workspace while
+/// the window is focused; empty otherwise) and publishes the corresponding
+/// handle ids through `set_viewed_panels`; the PTY/SSH poster threads consult
+/// it at completion time and skip the desktop notification for an on-screen
+/// panel. An EMPTY set — an unfocused/minimized window, or nothing open —
+/// suppresses nothing, so background completions always fire. Local PTY ids
+/// and SSH ids are DISJOINT id spaces (SshManager mints its own from 0), so
+/// they are two lists behind one lock: one flat set could cross-suppress a
+/// completion in SSH panel 3 because local panel 3 is on screen.
+#[derive(Default)]
+struct ViewedPanels {
+    ids: Mutex<ViewedIds>,
+}
+
+#[derive(Default)]
+struct ViewedIds {
+    local: HashSet<u32>,
+    remote: HashSet<u32>,
+}
+
+/// Shared handle to the viewed-panels snapshot, managed in `run()` and cloned
+/// into every poster thread — the same sharing pattern as MuteFlag.
+type ViewedFlag = Arc<ViewedPanels>;
+
+impl ViewedPanels {
+    /// Replace BOTH lists atomically (the frontend always publishes the full
+    /// snapshot — later calls replace, never merge).
+    fn set(&self, local: Vec<u32>, remote: Vec<u32>) {
+        let mut ids = self.ids.lock().unwrap_or_else(PoisonError::into_inner);
+        ids.local = local.into_iter().collect();
+        ids.remote = remote.into_iter().collect();
+    }
+
+    /// Whether handle `id` (from the remote or the local id space) is on
+    /// screen right now. A poisoned lock must never wedge the gate in either
+    /// direction, so the guard is recovered rather than unwrapped.
+    fn is_viewed(&self, remote: bool, id: u32) -> bool {
+        let ids = self.ids.lock().unwrap_or_else(PoisonError::into_inner);
+        if remote {
+            ids.remote.contains(&id)
+        } else {
+            ids.local.contains(&id)
+        }
+    }
+}
 
 /// One chunk of PTY output, ferried to the renderer over the `pty_output` event.
 /// `data` is base64-encoded raw bytes; the frontend decodes it into a
@@ -113,6 +162,7 @@ struct PtyCwdPayload {
 async fn pty_open(
     app: AppHandle,
     mute: State<'_, MuteFlag>,
+    viewed: State<'_, ViewedFlag>,
     last: State<'_, LastNotificationPayload>,
     shell: Option<String>,
     cwd: Option<String>,
@@ -191,6 +241,10 @@ async fn pty_open(
     // `set_notifications_muted` command (which flips the shared flag) is observed
     // live by every panel's notification thread.
     let mute_flag = Arc::clone(&mute);
+    // v2.1.0 PO round 6: the viewed-panels snapshot travels with the thread the
+    // same way — the `set_viewed_panels` command replaces it live, and this
+    // thread reads it per chunk at the notification-decision moment.
+    let viewed_flag = Arc::clone(&viewed);
     // #117: the thread announces posts by remembering the payload, so a real
     // Windows banner click (toast-activated relaunch) can navigate to it.
     let last_posted = last.inner().clone();
@@ -207,7 +261,13 @@ async fn pty_open(
         );
         let mut debug_total: u64 = 0;
         while let Ok(bytes) = rx.recv() {
-            let result = process_pty_chunk(&mut parser, &service, &origin, id, &bytes);
+            // v2.1.0 PO round 6: read per chunk — the viewed set moves under us
+            // (tab switches, focus loss), and the decision belongs to NOW.
+            // A panel the user is looking at (window focused + its tab on
+            // screen) skips ONLY the desktop notification; the status signal
+            // and the byte stream below are untouched.
+            let suppress = viewed_flag.is_viewed(false, id);
+            let result = process_pty_chunk(&mut parser, &service, &origin, id, suppress, &bytes);
             let debug_dir = config_dir();
             if pty_debug::enabled(&debug_dir) {
                 debug_total += result.passthrough.len() as u64;
@@ -229,9 +289,10 @@ async fn pty_open(
                 let _ = emit_app.emit("pty_completion", PanelSignalPayload { id });
                 // Announce the post for click-to-navigate (#76 follow-up): only
                 // REAL banners may ever navigate — a muted ping must not look
-                // posted. (#117: the remembered payload is what a Windows toast
-                // click resolves to.)
-                if !service.is_muted() {
+                // posted (a viewed-panel-suppressed ping neither — same rule,
+                // v2.1.0 PO round 6). (#117: the remembered payload is what a
+                // Windows toast click resolves to.)
+                if !service.is_muted() && !suppress {
                     let payload = serde_json::json!({ "kind": "completion", "ptyId": id }).to_string();
                     last_posted.set(&payload);
                     let _ = emit_app.emit("notification_posted", payload);
@@ -592,6 +653,7 @@ fn ssh_open(
     app: AppHandle,
     driver: State<'_, RouterDriver>,
     mute: State<'_, MuteFlag>,
+    viewed: State<'_, ViewedFlag>,
     last: State<'_, LastNotificationPayload>,
     target: String,
     cols: Option<u16>,
@@ -627,6 +689,9 @@ fn ssh_open(
         panel: label,
     };
     let mute_flag = Arc::clone(&mute);
+    // v2.1.0 PO round 6: the viewed snapshot, from the REMOTE id space — the
+    // same suppression a local panel gets (AC3 parity holds for the new gate).
+    let viewed_flag = Arc::clone(&viewed);
     // #117: same post bookkeeping as a local panel's thread.
     let last_posted = last.inner().clone();
     let host = parsed.host.clone();
@@ -638,7 +703,10 @@ fn ssh_open(
             mute_flag,
         );
         while let Ok(bytes) = rx.recv() {
-            let result = process_pty_chunk(&mut parser, &service, &origin, id, &bytes);
+            // v2.1.0 PO round 6: same per-chunk viewed gate as a local panel,
+            // answered from the REMOTE id space.
+            let suppress = viewed_flag.is_viewed(true, id);
+            let result = process_pty_chunk(&mut parser, &service, &origin, id, suppress, &bytes);
             if let Some(cwd) = &result.cwd_report {
                 // A remote shell announcing ITS cwd. The frontend ignores cwd
                 // reports for SSH panels (a remote path is not a local
@@ -651,8 +719,10 @@ fn ssh_open(
                 // pty_open thread) — remote status parity (#26).
                 let _ = emit_app.emit("ssh_completion", PanelSignalPayload { id });
                 // Same post announcement as local panels (click-to-navigate;
-                // #117: remembered for the Windows toast-click path too).
-                if !service.is_muted() {
+                // #117: remembered for the Windows toast-click path too) — and
+                // the same viewed-panel suppression (a suppressed ping must
+                // not look posted, v2.1.0 PO round 6).
+                if !service.is_muted() && !suppress {
                     let payload = serde_json::json!({ "kind": "completion", "ptyId": id }).to_string();
                     last_posted.set(&payload);
                     let _ = emit_app.emit("notification_posted", payload);
@@ -1562,6 +1632,20 @@ fn notifications_muted(state: State<'_, MuteFlag>) -> bool {
     state.load(Ordering::SeqCst)
 }
 
+/// Publish the panels the user is currently looking at (v2.1.0 PO round 6).
+/// The frontend derives the set with the unread-glow's rule (377e9d0: the
+/// active tab of the active workspace while the window is focused — never a
+/// second definition) and sends the matching BACKEND handle ids, split into
+/// the two disjoint id spaces (local PTY ids, SSH ids). The PTY/SSH poster
+/// threads consult the snapshot at completion time and skip the desktop
+/// notification for an on-screen panel. One full snapshot per call — later
+/// calls replace, never merge. Empty lists (an unfocused/minimized window,
+/// nothing open) suppress nothing, so background completions always fire.
+#[tauri::command]
+fn set_viewed_panels(local_ids: Vec<u32>, remote_ids: Vec<u32>, state: State<'_, ViewedFlag>) {
+    state.set(local_ids, remote_ids);
+}
+
 /// Where a waiting ping's panel lives — display labels for the banner body
 /// plus the ids a click needs to navigate back (#76 follow-up). One struct so
 /// the invoke boundary is one key, not five.
@@ -2156,6 +2240,12 @@ fn poll_ssh_exit(app: &AppHandle, id: u32, host: &str) -> Option<String> {
 /// pty fired — a click on the banner returns to this panel), so the caller
 /// should echo `notification_posted` for the frontend's click/focus routing.
 ///
+/// `suppress_notification` (v2.1.0 PO round 6) is the caller's per-chunk
+/// answer to "is this panel on screen right now": when true, ONLY the desktop
+/// notification is skipped — parsing, the returned events (the renderer's
+/// status machine and unread glow still hear about the completion) and the
+/// byte passthrough are untouched, exactly like the mute gate.
+///
 /// The parser is held by the caller (one per PTY) so sequences split across
 /// chunk boundaries are recognized across calls. This is the testable core of
 /// the PTY-output wiring; `pty_open` plugs a real `Notifier` into it.
@@ -2164,12 +2254,15 @@ fn process_pty_chunk(
     service: &NotificationService,
     origin: &PanelOrigin,
     pty_id: u32,
+    suppress_notification: bool,
     bytes: &[u8],
 ) -> osc_parser::PushResult {
     let result = parser.push(bytes);
     let payload = serde_json::json!({ "kind": "completion", "ptyId": pty_id }).to_string();
     for event in &result.events {
-        service.notify_with_payload(event, origin, Some(&payload));
+        if !suppress_notification {
+            service.notify_with_payload(event, origin, Some(&payload));
+        }
     }
     // The whole PushResult travels back so the reader thread can ALSO emit the
     // per-panel completion signal (`pty_completion` / `ssh_completion`) and any
@@ -2297,6 +2390,10 @@ pub fn run() {
     let settings_store = SettingsStore::new(settings_path());
     let initial_settings = settings_store.load();
     let mute: MuteFlag = Arc::new(AtomicBool::new(!initial_settings.notifications_enabled));
+    // v2.1.0 PO round 6: the viewed-panels snapshot starts EMPTY — nothing is
+    // on screen at boot, so every completion notifies until the frontend
+    // publishes its first snapshot (the mirror of the mute flag's default).
+    let viewed_flag: ViewedFlag = Arc::new(ViewedPanels::default());
     // #117: what a real Windows banner click resolves to (the newest posted
     // notification). Posters set it from their threads; the single-instance
     // callback reads it when the toast-activated relaunch arrives.
@@ -2371,6 +2468,7 @@ pub fn run() {
         .manage(WorkspaceStore::new(config_path()))
         .manage(settings_store)
         .manage(mute)
+        .manage(viewed_flag)
         .manage(last_payload)
         .manage(PendingBannerRequest::default())
         // v2.0.0 (#147): the Livebar's menu-update inbox + parked tray menu —
@@ -2401,6 +2499,7 @@ pub fn run() {
             workspaces_export_file,
             set_notifications_muted,
             notifications_muted,
+            set_viewed_panels,
             notify_panel_needs_input,
             banner_take_pending,
             load_settings,
@@ -2788,7 +2887,7 @@ mod tests {
         let mut parser = OscParser::new();
         let bytes = b"ls -la\r\nhello world";
 
-        let result = process_pty_chunk(&mut parser, &svc, &PanelOrigin::default(), 0, bytes);
+        let result = process_pty_chunk(&mut parser, &svc, &PanelOrigin::default(), 0, false, bytes);
 
         assert_eq!(result.passthrough, bytes.to_vec(), "plain bytes pass through unchanged");
         assert!(
@@ -2824,6 +2923,7 @@ mod tests {
                 panel: None,
             },
             0,
+            false,
             &bytes,
         );
 
@@ -2857,8 +2957,8 @@ mod tests {
         let first: Vec<u8> = [0x1b, b']', b'9', b';', b'h', b'i'].to_vec();
         let second: Vec<u8> = [0x07, b'x'].to_vec(); // BEL terminator + trailing byte
 
-        let first = process_pty_chunk(&mut parser, &svc, &PanelOrigin::default(), 0, &first);
-        let second = process_pty_chunk(&mut parser, &svc, &PanelOrigin::default(), 0, &second);
+        let first = process_pty_chunk(&mut parser, &svc, &PanelOrigin::default(), 0, false, &first);
+        let second = process_pty_chunk(&mut parser, &svc, &PanelOrigin::default(), 0, false, &second);
 
         // Nothing is complete until the terminator arrives.
         assert!(first.passthrough.is_empty(), "no passthrough from the unfinished sequence");
@@ -2886,7 +2986,7 @@ mod tests {
         let mut parser = OscParser::new();
         let bytes = b"\x1b]9;9;C:\\proj\x07ok".to_vec();
 
-        let result = process_pty_chunk(&mut parser, &svc, &PanelOrigin::default(), 0, &bytes);
+        let result = process_pty_chunk(&mut parser, &svc, &PanelOrigin::default(), 0, false, &bytes);
 
         assert_eq!(result.cwd_report.as_deref(), Some("C:\\proj"));
         assert_eq!(result.passthrough, bytes, "cwd report passes through byte-identical");
@@ -2968,7 +3068,7 @@ mod tests {
         flag.store(true, Ordering::SeqCst);
 
         let bytes: Vec<u8> = [0x1b, b']', b'9', b';', b'h', b'i', 0x07].to_vec();
-        let result = process_pty_chunk(&mut parser, &svc, &PanelOrigin::default(), 0, &bytes);
+        let result = process_pty_chunk(&mut parser, &svc, &PanelOrigin::default(), 0, false, &bytes);
 
         assert!(
             result.passthrough.is_empty(),
