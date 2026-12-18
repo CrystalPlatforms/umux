@@ -140,7 +140,7 @@ pub fn parse_lsof_listen(output: &str) -> Vec<(u16, u32)> {
         .collect()
 }
 
-/// Windows LISTEN table from `netstat -ano -p tcp`: listening TCP rows become
+/// Windows LISTEN table from `netstat -ano`: listening TCP rows become
 /// (port, pid). The local address's port sits after the LAST colon
 /// (`0.0.0.0:8000`, `[::]:8080`), which also survives IPv6.
 ///
@@ -152,6 +152,14 @@ pub fn parse_lsof_listen(output: &str) -> Vec<(u16, u32)> {
 /// established/time-wait rows carry a real peer. Bound-but-not-listening
 /// sockets share the all-zero shape — rare, and accepted: a tooltip is
 /// metadata, an occasional extra port beats a dead one.
+///
+/// PROTOCOL FILTER (fix quickupdate 2026-12-18): the old invocation was
+/// `netstat -ano -p tcp`. On Windows 11 build 26300 `-p tcp` enumerates ONLY
+/// the IPv4 TCP table — IPv6 listeners need `-p tcpv6` — so a dev server
+/// bound to the IPv6 loopback (`[::1]:5174`, vite's default `localhost` bind
+/// on this machine) never appeared and the tooltip said "No ports". Plain
+/// `netstat -ano` lists BOTH TCP tables; UDP rows (`Proto=UDP`, `*:*` peer)
+/// are rejected by the parser's first check, which the T-W1b fixture pins.
 pub fn parse_netstat_listen(output: &str) -> Vec<(u16, u32)> {
     output
         .lines()
@@ -287,7 +295,11 @@ pub fn listening_sockets() -> Vec<(u16, u32)> {
 
 #[cfg(windows)]
 pub fn listening_sockets() -> Vec<(u16, u32)> {
-    run_tool("netstat", &["-ano", "-p", "tcp"])
+    // `netstat -ano` — NO `-p tcp`: on Windows 11 26300 that filter enumerates
+    // only the IPv4 table and an IPv6-only dev-server bind (vite's default
+    // `localhost`) became invisible (see parse_netstat_listen's doc). The
+    // parser rejects the UDP rows plain -ano adds back.
+    run_tool("netstat", &["-ano"])
         .map(|out| parse_netstat_listen(&out))
         .unwrap_or_default()
 }
@@ -438,7 +450,7 @@ node      12345      adam   25u  IPv4  0x9f31a2b3c4d5e6fa      0t0  TCP 192.168.
         assert_eq!(parse_lsof_listen(""), Vec::new());
     }
 
-    // --- Windows: `netstat -ano -p tcp` + PowerShell CIM parent map ---------
+    // --- Windows: `netstat -ano` + Toolhelp32 parent map ---------------------
     //
     // T-W1 (AC5 — Windows LISTEN parsing): netstat's own table shape, with
     //   `[::]` and `0.0.0.0` wildcards; ESTABLISHED/TIME_WAIT rows (real peer

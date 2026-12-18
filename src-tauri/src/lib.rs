@@ -538,12 +538,35 @@ async fn tab_ports(
     tauri::async_runtime::spawn_blocking(move || {
         let listeners = listening_ports::listening_sockets();
         let edges = listening_ports::parent_edges();
-        Ok(rooted
+        let matched: Vec<(String, Vec<u32>, Vec<u16>)> = rooted
             .into_iter()
-            .map(|(tab_id, roots)| TabPortsAnswer {
-                ports: listening_ports::aggregate_ports(&listeners, &edges, &roots),
-                tab_id,
+            .map(|(tab_id, roots)| {
+                let ports = listening_ports::aggregate_ports(&listeners, &edges, &roots);
+                (tab_id, roots, ports)
             })
+            .collect();
+        // Numbers-only diagnostics (ports-on-Windows hunt, quickupdate
+        // 2026-12-18): while the debug-pty flag exists, one line per tab_ports
+        // call records the three inputs the match needs — resolved root pids,
+        // the socket-table row count, the process-tree edge count — plus each
+        // tab's answer. NO such line at all = the invoke never arrived (the
+        // frontend short-circuits when a tab has no live local handles).
+        let debug_dir = config_dir();
+        if pty_debug::enabled(&debug_dir) {
+            let detail = matched
+                .iter()
+                .map(|(tab_id, roots, ports)| format!("{tab_id} roots={roots:?} ports={ports:?}"))
+                .collect::<Vec<_>>()
+                .join(" | ");
+            pty_debug::append(
+                &debug_dir,
+                &format!("[ports] listeners={} edges={} {detail}", listeners.len(), edges.len()),
+                pty_debug::max_log_bytes(),
+            );
+        }
+        Ok(matched
+            .into_iter()
+            .map(|(tab_id, _, ports)| TabPortsAnswer { tab_id, ports })
             .collect())
     })
     .await
