@@ -719,7 +719,14 @@ mod cold_start_open_storm_tests {
         }
     }
 
+    // Gate: `#[cfg(not(windows))]` (v2.1.0 TESTY — surfaced by the Windows
+    // run) — both tests spawn a REAL PTY from the hard-coded /bin/sh premise;
+    // on Windows CreateProcessW refuses it and the create answers ioError.
+    // The same rule as the sh-only tests in core.rs/protocol.rs and the
+    // write_backpressure/reattach gates; the core:: filter CI runs never
+    // executed them on Windows.
     #[test]
+    #[cfg(not(windows))]
     fn create_waiting_on_its_spawn_does_not_block_other_ops() {
         let registry = Arc::new(Mutex::new(Registry::new(None)));
         // A spawn "in progress": the engine mutex is held by someone else.
@@ -773,6 +780,7 @@ mod cold_start_open_storm_tests {
     // now- unlocked spawn window: two concurrent creates with the SAME id
     // must yield exactly one session (never a double spawn).
     #[test]
+    #[cfg(not(windows))]
     fn concurrent_same_id_creates_spawn_exactly_one_session() {
         let registry = Arc::new(Mutex::new(Registry::new(None)));
         let mut handles = Vec::new();
