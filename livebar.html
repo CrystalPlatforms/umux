@@ -79,6 +79,47 @@
       .livebar-row.is-unread .livebar-cell--agent-status {
         color: #6aa0ff;
       }
+      /* The status DOT + state colors (PO 2026-12-19): the app chip look
+         carried over, identical to the macOS popover (livebar_macos.rs) —
+         working = pulsing amber, needs-attention = static blue (its text
+         goes accent too), idle = gray. Colors mirror app.css verbatim. */
+      .livebar-dot {
+        flex: none;
+        font-size: 8px;
+        line-height: 1;
+        width: 9px;
+        text-align: center;
+      }
+      .livebar-dot--working {
+        color: #e0a832;
+        animation: livebar-dot-pulse 1.6s ease-in-out infinite;
+      }
+      .livebar-dot--needs-attention {
+        color: #6aa0ff;
+      }
+      .livebar-dot--idle {
+        color: #5b6373;
+      }
+      .livebar-cell--agent-status.is-working {
+        color: #e0a832;
+      }
+      .livebar-cell--agent-status.is-needs-attention {
+        color: #6aa0ff;
+      }
+      @keyframes livebar-dot-pulse {
+        0%,
+        100% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0.35;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .livebar-dot--working {
+          animation: none;
+        }
+      }
       .livebar-cell--workspace {
         color: #e6e9ef;
         /* #153: the workspace name keeps its first 7 characters visible even
@@ -99,7 +140,8 @@
       .livebar-cell--time-running {
         margin-left: auto;
         flex: none;
-        color: #5b6373;
+        /* Bright (PO 2026-12-19: faint "wtapiał się") — mirrors the popover. */
+        color: #e6e9ef;
         font-variant-numeric: tabular-nums;
       }
       /* The zero-agents hint (#153): an empty livebar is a correct state,

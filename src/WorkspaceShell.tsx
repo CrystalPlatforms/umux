@@ -155,6 +155,8 @@ import { isWindowsPlatform } from './importWizard'
 import { applyBranchAnswers, branchDirsByTab, branchQueryDirs } from './tabBranch'
 import { tabFolderLines, formatFolderTail } from './tabFolders'
 import type { LivebarRowData } from './livebarSegments'
+import { LivebarPanel } from './livebar'
+import { isMacOS } from './platform'
 import { formatPorts, localPtyIds, unionPorts } from './tabPorts'
 import {
   defaultUpdaterApi,
@@ -3836,6 +3838,15 @@ export function WorkspaceShell() {
   // renders through the shared pure renderer and mirrors the cells into the
   // tray menu (decision 8: one config drives panel + menu + preview). A 2s
   // heartbeat keeps a freshly-opened panel fed even when nothing changes.
+  //
+  // macOS (PO 2026-12-19): the native popover has NO panel window — the page
+  // that used to mirror the menu never loads there. The main window is the
+  // mirror's source on that platform: the SAME heartbeat pushes
+  // `livebar_update` through the SAME controller brain (dedupe + the frozen
+  // menuNow) with a no-op render — nothing to draw in this window. Off-mac
+  // the panel page mirrors; a second source here would churn the tray menu.
+  const livebarMirrorRef = useRef<LivebarPanel | null>(null)
+  const livebarOnMac = isMacOS(navigator.userAgent)
   const pushLivebarRows = useCallback(() => {
     if (!settingsRef.current.livebar.enabled) return
     const dirs = branchDirsByTab(stateRef.current, settingsRef.current.sessionRestoreEnabled)
@@ -3862,11 +3873,24 @@ export function WorkspaceShell() {
         now: epochNow,
       }
     })
+    if (livebarOnMac) {
+      const mirror =
+        livebarMirrorRef.current ??
+        (livebarMirrorRef.current = new LivebarPanel({
+          render() {},
+          pushToMenu(mirrorRows, segments) {
+            void invoke('livebar_update', { rows: mirrorRows, segments }).catch((e) =>
+              console.error('livebar_update failed:', e),
+            )
+          },
+        }))
+      mirror.update(rows, settingsRef.current.livebar.segments, epochNow)
+    }
     void emit('livebar_rows', {
       rows,
       segments: settingsRef.current.livebar.segments,
     })
-  }, [])
+  }, [livebarOnMac])
   useEffect(() => {
     if (!settings.livebar.enabled) return
     pushLivebarRows()

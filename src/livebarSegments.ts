@@ -61,8 +61,11 @@ export type LivebarCell = {
 }
 
 /// The panel-row wire shape for the menu push — the Rust `LivebarRow`.
+/// `status` rides so the macOS popover can render the state dot + status
+/// coloring; the plain tray menu (text-only by platform limits) ignores it.
 export type LivebarMenuRow = {
   id: string
+  status: AgentStatus
   unread: boolean
   cells: LivebarCell[]
 }

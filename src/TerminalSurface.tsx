@@ -429,9 +429,19 @@ export function TerminalSurface({
       // grid is all spaces; a painted TUI carries hundreds of visible chars).
       // Numbers only — never content. The backend logs it only while its debug
       // flag file exists, so a normal install pays one tiny no-op invoke.
-      // The same tick doubles as the resize reconciler (#143, see sendResize).
+      // The same tick doubles as the resize reconciler (#143, see sendResize)
+      // and, since PO 2026-12-19, as the SELF-HEALING FIT: the fit used to
+      // re-run only on container/window resizes, so a one-off cell-measure
+      // flip (the webview re-measures its font mid-life) narrowed the grid
+      // FOREVER — an empty strip stayed on the right of the pane with the
+      // focused pane's accent edge around it ("a weird blue bar"). Re-fit
+      // every tick: stableFit's quantization makes a same-input fit a no-op
+      // (the healthy grid pays nothing), and a flipped measurement heals
+      // within one tick — the reconciler below carries the new geometry to
+      // the shell.
       const paintTimer = window.setInterval(() => {
         if (panelId == null) return
+        fitIfVisible()
         if (
           pendingResize == null &&
           (lastResized == null || lastResized.cols !== term.cols || lastResized.rows !== term.rows)

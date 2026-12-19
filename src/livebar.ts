@@ -22,9 +22,11 @@ import {
 } from './livebarSegments'
 
 /// One rendered row: the panel draws from it, the menu mirror pushes it
-/// verbatim — the Rust `LivebarRow` wire shape.
+/// verbatim — the Rust `LivebarRow` wire shape. `status` rides both ways:
+/// the panel and the popover render the state dot + status coloring from it.
 export type RenderedLivebarRow = {
   id: string
+  status: LivebarRowData['status']
   unread: boolean
   cells: LivebarCell[]
 }
@@ -88,6 +90,7 @@ export class LivebarPanel {
   renderRows(now: number): RenderedLivebarRow[] {
     return this.rows.map((row) => ({
       id: row.panelId,
+      status: row.status,
       unread: row.unread,
       cells: renderLivebarCells({ ...row, now }, this.segments),
     }))
@@ -100,6 +103,7 @@ export class LivebarPanel {
   private pushMenu(segments: string[]): void {
     const payload: LivebarMenuRow[] = this.rows.map((row) => ({
       id: row.panelId,
+      status: row.status,
       unread: row.unread,
       cells: renderLivebarCells({ ...row, now: this.menuNow }, this.segments),
     }))

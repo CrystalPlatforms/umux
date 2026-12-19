@@ -106,6 +106,32 @@ libc = "0.2"
 # exposes — directly usable.
 [target.'cfg(target_os = "macos")'.dependencies]
 mac-notification-sys = "0.6"
+# The macOS Livebar's native surface (PO 2026-12-19): one NSStatusItem + one
+# transient NSPopover INSTEAD of the tray menu + panel window — the popover is
+# the same system affordance other apps use (arrow, blur, outside-click
+# closes). The SAME objc2 versions the wry stack already pins (Cargo.lock
+# carries them; no duplicate builds, no supply-chain surprises).
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSGeometry", "NSString", "NSRange"] }
+# The working dot's pulse (the chip animation, app.css agent-dot-pulse): a
+# repeating CAAnimation on the dot's layer. Same versions the stack pins.
+objc2-quartz-core = { version = "0.3", features = ["CAAnimation", "CALayer", "CAMediaTiming"] }
+objc2-app-kit = { version = "0.3", features = [
+    "NSStatusBar",
+    "NSStatusBarButton",
+    "NSPopover",
+    "NSViewController",
+    "NSView",
+    "NSResponder",
+    "NSTextField",
+    "NSImage",
+    "NSImageRep",
+    "NSBitmapImageRep",
+    "NSGraphics",
+    "NSFont",
+    "NSText",
+    "NSParagraphStyle",
+] }
 
 [dev-dependencies]
 tempfile = "3"

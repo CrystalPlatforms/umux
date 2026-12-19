@@ -56,6 +56,13 @@ function renderRows(rows: RenderedLivebarRow[]): void {
     li.dataset.panelId = row.id
     li.setAttribute('role', 'button')
     li.tabIndex = 0
+    // The status dot leads the row (the app chip look — PO 2026-12-19):
+    // working = pulsing amber, needs-attention = static blue, idle = gray.
+    const dot = document.createElement('span')
+    dot.className = `livebar-dot livebar-dot--${row.status}`
+    dot.setAttribute('aria-hidden', 'true')
+    dot.textContent = '●'
+    li.appendChild(dot)
     let visible = 0
     for (const cell of row.cells) {
       // Blank cells render nothing (no folder / no git / the unread marker
@@ -64,6 +71,11 @@ function renderRows(rows: RenderedLivebarRow[]): void {
       visible += 1
       const span = document.createElement('span')
       span.className = `livebar-cell livebar-cell--${cell.segment}`
+      // The status text wears its state color (needs-attention = accent,
+      // like the chips' semibold blue); other cells keep their tier colors.
+      if (cell.segment === 'agent-status' && row.status !== 'idle') {
+        span.classList.add(`is-${row.status}`)
+      }
       span.textContent = cell.text
       li.appendChild(span)
     }

@@ -10,6 +10,8 @@ pub mod git_branch;
 // menu mirror of the agent stream (coalesced rebuilds), and the panel
 // window's lifecycle.
 pub mod livebar;
+#[cfg(target_os = "macos")]
+pub mod livebar_macos;
 pub mod listening_ports;
 pub mod notification_service;
 pub mod osc_parser;
@@ -2600,6 +2602,9 @@ pub fn run() {
             livebar::spawn_menu_worker(app.handle().clone());
             if initial_settings.livebar.enabled {
                 livebar::sync_tray(app.handle(), true);
+                // macOS shows the NATIVE popover (livebar_macos) — the
+                // webview panel window is a Windows/Linux surface only.
+                #[cfg(not(target_os = "macos"))]
                 livebar::ensure_panel(app.handle());
             } else {
                 // #147 diagnosis aid (PO 2026-12-14): a persisted

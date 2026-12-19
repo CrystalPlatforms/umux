@@ -60,6 +60,9 @@ describe('LivebarPanel.update', () => {
     expect(renders[0]).toEqual([
       {
         id: 'p-1',
+        // The status rides the rendered row — the dot + status coloring read
+        // it (the popover AND the panel draw the state chip from it).
+        status: 'working',
         unread: false,
         cells: [
           { segment: 'agent-status', text: 'working' },
@@ -71,6 +74,9 @@ describe('LivebarPanel.update', () => {
     expect(menuPushes).toHaveLength(1)
     expect(menuPushes[0].segments).toEqual(DEFAULT_SEGMENTS)
     expect(menuPushes[0].rows.map((r) => r.id)).toEqual(['p-1'])
+    // The menu wire carries the status too (livebar_macos renders the dot
+    // from it; the plain menu ignores it).
+    expect(menuPushes[0].rows[0].status).toBe('working')
   })
 
   it('renders the ticking timer at the push moment, in EPOCH ms', () => {
@@ -140,6 +146,8 @@ describe('LivebarPanel.update', () => {
       menuPushes[1].rows[0].cells.find((c) => c.segment === 'agent-status')?.text,
     ).toBe('needs input')
     expect(menuPushes[1].rows[0].unread).toBe(true)
+    // The flip moves the STATUS on the wire — the dot + color follow it.
+    expect(menuPushes[1].rows[0].status).toBe('needs-attention')
   })
 
   it('a segments change re-pushes the menu (one config drives panel + menu)', () => {

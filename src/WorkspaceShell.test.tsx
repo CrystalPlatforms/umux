@@ -5936,3 +5936,72 @@ describe('sidebar switcher follows the agents placement (#152 round 4)', () => {
     expect(screen.queryByTestId('agents-view')).toBeNull()
   })
 })
+
+// --- The macOS Livebar mirror (PO 2026-12-19) -------------------------------
+//
+// On macOS the native popover (livebar_macos.rs) has NO panel window behind
+// it — the panel page that used to push `livebar_update` never loads there.
+// The main window is the mirror's source on that platform: the SAME heartbeat
+// that feeds `livebar_rows` also pushes the menu snapshot. Off-mac the panel
+// page mirrors (no push from the main window — two sources would churn the
+// tray menu). The user agent is stubbed per test; the gate is platform.isMacOS.
+const MAC_UA =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15'
+const LINUX_UA =
+  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+
+describe('WorkspaceShell livebar macOS mirror', () => {
+  beforeEach(() => {
+    // The same boot contract the main describe installs: a working default
+    // invoke so the mount effects never see a bare vi.fn() (undefined.then).
+    invokeMock.mockReset()
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_workspaces') return Promise.resolve({ workspaces: [] })
+      return Promise.resolve(undefined)
+    })
+  })
+
+  it('pushes livebar_update from the main window on macOS', async () => {
+    const uaSpy = vi
+      .spyOn(window.navigator, 'userAgent', 'get')
+      .mockReturnValue(MAC_UA)
+    try {
+      render(<WorkspaceShell />)
+      await waitFor(() => {
+        const calls = invokeMock.mock.calls.filter(
+          ([cmd]) => cmd === 'livebar_update',
+        )
+        expect(calls.length).toBeGreaterThan(0)
+        // The push carries the mirror's wire shape: rows + the ONE segment
+        // config (the Rust side renders the labels from them).
+        const payload = calls[calls.length - 1][1] as {
+          rows: unknown[]
+          segments: unknown[]
+        }
+        expect(Array.isArray(payload.rows)).toBe(true)
+        expect(Array.isArray(payload.segments)).toBe(true)
+      })
+    } finally {
+      uaSpy.mockRestore()
+    }
+  })
+
+  it('does not push from the main window off macOS (the panel page mirrors there)', async () => {
+    const uaSpy = vi
+      .spyOn(window.navigator, 'userAgent', 'get')
+      .mockReturnValue(LINUX_UA)
+    try {
+      render(<WorkspaceShell />)
+      // Give the settings fetch and the first heartbeat a beat to run.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      })
+      const calls = invokeMock.mock.calls.filter(
+        ([cmd]) => cmd === 'livebar_update',
+      )
+      expect(calls).toHaveLength(0)
+    } finally {
+      uaSpy.mockRestore()
+    }
+  })
+})

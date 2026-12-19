@@ -1,18 +1,21 @@
 // livebar — the umux Livebar's backend half (v2.0.0, #147).
 //
 // Three pieces, mirroring the plan's B2 carve:
-//   - the tray/menu-bar icon (tauri's `tray-icon` feature): mac menu bar with
-//     an `icon_as_template` monochrome image, the Windows tray, the GNOME
-//     top-bar AppIndicator — the STATIC umux logo (the default window icon);
-//   - the NATIVE MENU the agent stream mirrors: one item per running agent
-//     ("label rendered from the shared segment config" — the same #146
-//     segment list the panel and the Settings preview render), the persistent
-//     "Open Livebar" item ALWAYS last. Clicks emit `livebar_menu_click`
-//     (payload documented on [`MenuClick`]) and the frontend consumes the
-//     event (F6) to jump;
+//   - the tray/menu-bar icon (tauri's `tray-icon` feature): the Windows tray,
+//     the GNOME top-bar AppIndicator — the STATIC umux logo (the default
+//     window icon). macOS does NOT build the tauri tray at all: PO 2026-12-19
+//     retired the tray menu there (the "Open Livebar" item was the duplicate
+//     affordance) — `livebar_macos` owns the NATIVE status item + popover;
+//   - the NATIVE MENU the agent stream mirrors (Windows/Linux): one item per
+//     running agent ("label rendered from the shared segment config" — the
+//     same #146 segment list the panel and the Settings preview render), the
+//     persistent "Open Livebar" item ALWAYS last. Clicks emit
+//     `livebar_menu_click` (payload documented on [`MenuClick`]) and the
+//     frontend consumes the event (F6) to jump;
 //   - the livebar PANEL WINDOW shell: frameless, always-on-top,
 //     skip-taskbar, shown/hidden on demand near the cursor (the page inside
-//     is F6's `livebar.html`; until it lands the window is an empty shell).
+//     is F6's `livebar.html`). Windows/Linux only — macOS shows the native
+//     popover, never this window.
 //
 // Lives with the app window, NOT Storestation: with the app closed there is
 // no tray icon and no daemon involvement. The MAIN window's X/close behavior
@@ -20,9 +23,10 @@
 // close-to-tray.
 //
 // GNOME constraint (AppIndicator has no popover API): a click opens the
-// NATIVE menu — the same rebuild path every platform shares; mac/Windows/KDE
-// left-click shows the panel near the cursor instead (right-click menu
-// everywhere; `menu_on_left_click(false)` keeps the mac convention).
+// NATIVE menu — the same rebuild path every non-mac platform shares;
+// Windows/KDE left-click shows the panel near the cursor instead
+// (right-click menu everywhere; `menu_on_left_click(false)` keeps the
+// convention).
 //
 // Coalescing (#147 AC): the agent stream can churn, so `livebar_update`
 // pushes a snapshot into [`MenuInbox`] and a worker rebuilds the menu ONCE
@@ -37,7 +41,7 @@ use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder, Wry};
+use tauri::{AppHandle, Emitter, Manager, Wry};
 
 /// The tray icon's id — the lifecycle key (`tray_by_id`/`remove_tray_by_id`).
 pub const TRAY_ID: &str = "livebar";
@@ -62,10 +66,12 @@ const DEBOUNCE: Duration = Duration::from_millis(120);
 /// it stays the default; since #153 the panel is RESIZABLE, so a user-grown
 /// size is the window's own state (the page (F6) scrolls if rows overflow).
 /// Physical size = logical x scale factor at positioning time.
+#[cfg(not(target_os = "macos"))]
 const PANEL_LOGICAL_SIZE: (f64, f64) = (340.0, 240.0);
 /// The panel's smallest useful size (logical px, #153): the resize grip and
 /// the window's min size agree on this floor, so the panel can never be
 /// shrunk into uselessness.
+#[cfg(not(target_os = "macos"))]
 const PANEL_MIN_LOGICAL_SIZE: (f64, f64) = (240.0, 160.0);
 /// The gap between the cursor and the panel's nearest edge, and the margin
 /// kept from the work area's edges when clamping.
@@ -74,6 +80,7 @@ const PANEL_EDGE_GAP: f64 = 8.0;
 /// area already excludes the taskbar, and this keeps the panel's bottom a
 /// visible breath above the taskbar line even when the clamp parks it at
 /// the lowest possible position.
+#[cfg(not(target_os = "macos"))]
 const PANEL_BOTTOM_MARGIN: f64 = 8.0;
 
 // --- the menu snapshot (the frontend's F6 page pushes this) --------------------
@@ -89,10 +96,15 @@ pub struct LivebarCell {
 }
 
 /// One agent row: `id` is the PANEL id — the jump payload F6 consumes.
+/// `status` is the machine state ("idle" / "working" / "needs-attention") —
+/// the popover renders the dot + status coloring from it; the plain menu
+/// (text-only by platform limits) keeps rendering the joined label.
 #[derive(Serialize, Deserialize, PartialEq, Eq, Debug, Clone)]
 pub struct LivebarRow {
     pub id: String,
     pub unread: bool,
+    #[serde(default)]
+    pub status: String,
     pub cells: Vec<LivebarCell>,
 }
 
@@ -197,6 +209,43 @@ pub fn menu_event_payload(item_id: &str) -> Option<MenuClick> {
 /// Agent: `{"kind":"agent","panelId":"<panel id>"}`; Open: `{"kind":"open"}`.
 pub fn menu_click_json(click: &MenuClick) -> Value {
     serde_json::to_value(click).expect("MenuClick is always serializable")
+}
+
+// --- the macOS popover's content model (pure, unit-tested) ----------------------
+//
+// On macOS the tray menu is retired (PO 2026-12-19: one click opens ONE
+// surface — the native popover; the menu's "Open Livebar" item was the
+// duplicate affordance). The popover renders THIS model instead: one native
+// button per agent row. The label is the SAME `row_label` text the tray menu
+// renders — the one segment config drives menu (Windows/Linux), panel
+// (Windows/Linux) and popover (macOS) alike — and `unread` rides along so the
+// button can wear the accent.
+
+/// One native row of the macOS popover: `id` is the PANEL id (the click
+/// payload), `status` the machine state (the dot + status coloring), `unread`
+/// the accent flag, `cells` the rendered segments VERBATIM (the popover styles
+/// per segment: agent-status colored by state, workspace bright, others dim,
+/// time-running right-aligned).
+#[derive(PartialEq, Eq, Debug, Clone)]
+pub struct PopoverRowSpec {
+    pub id: String,
+    pub status: String,
+    pub unread: bool,
+    pub cells: Vec<LivebarCell>,
+}
+
+/// The snapshot's rows → the popover's row list, in snapshot order. An
+/// empty snapshot maps to an empty list — the placeholder ("No agents
+/// running") is the AppKit glue's concern, the model never invents rows.
+pub fn popover_rows(rows: &[LivebarRow]) -> Vec<PopoverRowSpec> {
+    rows.iter()
+        .map(|row| PopoverRowSpec {
+            id: row.id.clone(),
+            status: row.status.clone(),
+            unread: row.unread,
+            cells: row.cells.clone(),
+        })
+        .collect()
 }
 
 // --- coalescing (#147 AC: N updates in one tick → one rebuild) -----------------
@@ -434,10 +483,18 @@ impl Default for LivebarState {
 /// creates the icon (idempotent), OFF removes it — none is left behind after
 /// a runtime toggle off. Called at setup (the boot-time settings) and on
 /// every `save_settings` write (the toggle's live image).
+/// macOS routes to the NATIVE surface (livebar_macos): the status item +
+/// popover replace the tray menu entirely there (PO 2026-12-19).
 pub fn sync_tray(app: &AppHandle, enabled: bool) {
     if enabled {
+        #[cfg(target_os = "macos")]
+        crate::livebar_macos::ensure(app);
+        #[cfg(not(target_os = "macos"))]
         ensure_tray(app);
     } else {
+        #[cfg(target_os = "macos")]
+        crate::livebar_macos::remove(app);
+        #[cfg(not(target_os = "macos"))]
         remove_tray(app);
     }
 }
@@ -542,11 +599,24 @@ fn build_menu(app: &AppHandle, items: &[MenuItemSpec]) -> tauri::Result<(Menu<Wr
     Ok((menu, handles))
 }
 
-/// Rebuild the menu CONTENT from a snapshot: remove the previous dynamic
-/// items, append the fresh model — "Open Livebar" last. A missing tray (the
-/// feature toggled off) makes this a no-op: the frontend's push is accepted,
-/// the mirror simply has no surface.
+/// Rebuild the livebar's native mirror from a snapshot. macOS: the popover's
+/// row list redraws (no tray menu exists there). Windows/Linux/GNOME: the
+/// tray menu's content swaps — remove the previous dynamic items, append the
+/// fresh model, "Open Livebar" last. A missing tray (the feature toggled
+/// off) makes it a no-op: the push is accepted, the mirror has no surface.
 pub fn rebuild_menu(app: &AppHandle, snapshot: &MenuSnapshot) {
+    #[cfg(target_os = "macos")]
+    {
+        crate::livebar_macos::update(app, snapshot);
+    }
+    #[cfg(not(target_os = "macos"))]
+    rebuild_tray_menu(app, snapshot);
+}
+
+/// The tray-menu rebuild body (macOS compiles the popover path instead —
+/// that platform has no tray menu to rebuild).
+#[cfg(not(target_os = "macos"))]
+fn rebuild_tray_menu(app: &AppHandle, snapshot: &MenuSnapshot) {
     if app.tray_by_id(TRAY_ID).is_none() {
         return;
     }
@@ -603,7 +673,9 @@ pub fn spawn_menu_worker(app: AppHandle) {
 /// Resizable since #153 (the page's corner grip drives the OS resize on
 /// Windows, where a webview covers the frameless window's edge hit-tests),
 /// floored at [`PANEL_MIN_LOGICAL_SIZE`].
+#[cfg(not(target_os = "macos"))]
 pub fn ensure_panel(app: &AppHandle) -> Option<tauri::WebviewWindow<Wry>> {
+    use tauri::{WebviewUrl, WebviewWindowBuilder};
     if let Some(win) = app.get_webview_window(WINDOW_LABEL) {
         return Some(win);
     }
@@ -628,40 +700,61 @@ pub fn ensure_panel(app: &AppHandle) -> Option<tauri::WebviewWindow<Wry>> {
     }
 }
 
-/// Show the panel near the cursor (mac/Windows/KDE left click, the "Open
-/// Livebar" item, and F6's own calls).
+/// Show the panel near the cursor (Windows/KDE left click, the "Open
+/// Livebar" item, and F6's own calls). macOS: the native popover instead.
 pub fn show_panel(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        crate::livebar_macos::show(app);
+    }
+    #[cfg(not(target_os = "macos"))]
+    show_panel_window(app);
+}
+
+/// The panel-window body (macOS shows the native popover instead — no
+/// webview panel exists on that platform).
+#[cfg(not(target_os = "macos"))]
+fn show_panel_window(app: &AppHandle) {
     let Some(win) = ensure_panel(app) else { return };
     let cursor = app
         .cursor_position()
         .map(|p| (p.x, p.y))
         .unwrap_or((0.0, 0.0));
-    let bounds = monitor_bounds_at(app, cursor);
     let scale = win.scale_factor().unwrap_or(1.0);
     let panel = (PANEL_LOGICAL_SIZE.0 * scale, PANEL_LOGICAL_SIZE.1 * scale);
-    let (x, y) = panel_origin(cursor, panel, bounds);
-    let _ = win.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
+    let (x, y) = panel_origin(cursor, panel, monitor_bounds_at(app, cursor));
+    let _ = win.set_position(tauri::PhysicalPosition::new(x.round() as i32, y.round() as i32));
     let _ = win.show();
     let _ = win.set_focus();
 }
 
 /// Hide the panel (Esc / outside click ride F6's page through the command).
+/// macOS: the native popover's close.
 pub fn hide_panel(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    crate::livebar_macos::hide(app);
+    #[cfg(not(target_os = "macos"))]
     if let Some(win) = app.get_webview_window(WINDOW_LABEL) {
         let _ = win.hide();
     }
 }
 
 /// Show when hidden, hide when visible — the tray icon's left click.
+/// macOS: the native popover's guarded toggle.
 pub fn toggle_panel(app: &AppHandle) {
-    let visible = app
-        .get_webview_window(WINDOW_LABEL)
-        .and_then(|win| win.is_visible().ok())
-        .unwrap_or(false);
-    if visible {
-        hide_panel(app);
-    } else {
-        show_panel(app);
+    #[cfg(target_os = "macos")]
+    crate::livebar_macos::toggle(app);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let visible = app
+            .get_webview_window(WINDOW_LABEL)
+            .and_then(|win| win.is_visible().ok())
+            .unwrap_or(false);
+        if visible {
+            hide_panel(app);
+        } else {
+            show_panel(app);
+        }
     }
 }
 
@@ -675,6 +768,7 @@ pub fn toggle_panel(app: &AppHandle) {
 /// a probe failure falls back to a 1080p primary at (0,0) and a degenerate
 /// work area (a platform reporting none) falls back to the full monitor
 /// bounds — the clamping math stays correct, only the guess degrades.
+#[cfg(not(target_os = "macos"))]
 fn monitor_bounds_at(app: &AppHandle, cursor: (f64, f64)) -> (f64, f64, f64, f64) {
     if let Ok(monitors) = app.available_monitors() {
         for monitor in monitors {
@@ -730,6 +824,7 @@ mod tests {
         LivebarRow {
             id: id.into(),
             unread,
+            status: "idle".into(),
             cells: cells
                 .iter()
                 .map(|(s, t)| LivebarCell {
@@ -738,6 +833,12 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    fn row_with_status(id: &str, status: &str, cells: &[(&str, &str)]) -> LivebarRow {
+        let mut r = row(id, false, cells);
+        r.status = status.into();
+        r
     }
 
     fn segments(list: &[&str]) -> Vec<String> {
@@ -869,6 +970,35 @@ mod tests {
             segments: segments(&["agent-status"]),
         });
         assert_eq!(inbox.take().expect("fresh burst pending").rows[0].id, "p9");
+    }
+
+    // AC (mac popover): the native surface's content model — one row spec per
+    // snapshot row, in order, each carrying the PANEL id (the click payload),
+    // the unread flag, the STATUS string (the dot + status coloring: working
+    // amber pulse, needs-attention blue) and the CELLS VERBATIM (the popover
+    // styles per segment — status colored, workspace bright, others dim,
+    // time-running right-aligned — so the joined label is not enough here).
+    // Zero rows = an empty model: the glue renders the placeholder, the model
+    // never invents one.
+    #[test]
+    fn popover_model_maps_rows_to_row_specs() {
+        let rows = [
+            row_with_status("p1", "working", &[("agent-status", "working"), ("workspace", "projekt")]),
+            row("p2", true, &[("agent-status", "needs input")]),
+        ];
+        let specs = popover_rows(&rows);
+        assert_eq!(specs.len(), 2);
+        assert_eq!(specs[0].id, "p1");
+        assert_eq!(specs[0].status, "working", "the status rides for the dot + coloring");
+        assert!(!specs[0].unread);
+        assert_eq!(specs[0].cells.len(), 2, "cells ride verbatim, in order");
+        assert_eq!(specs[0].cells[0].segment, "agent-status");
+        assert_eq!(specs[0].cells[1].text, "projekt");
+        assert_eq!(specs[1].id, "p2");
+        assert!(specs[1].unread);
+
+        // Zero agents: an empty model — the placeholder is the glue's job.
+        assert!(popover_rows(&[]).is_empty());
     }
 
     // The panel origin: below-right of the cursor, clamped into the monitor,
