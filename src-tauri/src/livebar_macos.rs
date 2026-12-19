@@ -373,6 +373,20 @@ fn ensure_on_main(app: &AppHandle, mtm: MainThreadMarker) {
     popover.setContentViewController(Some(&content));
     // The target implements NSPopoverDelegate and is main-thread-only.
     popover.setDelegate(Some(ProtocolObject::from_ref(&*target)));
+    // THE OWNER ANCHOR — the single strong reference keeping the surface
+    // alive. AppKit's target/action and delegate conventions do NOT retain:
+    // without this insert the target (and the popover with it) deallocated
+    // the moment this function returned — the icon stayed in the bar but
+    // every click was a use-after-free, STATE stayed empty forever, and
+    // update/show/hide/remove all became silent no-ops (v2.0.2 field
+    // report, 2026-12-19).
+    STATE.lock().expect("livebar macos state lock").replace(MacLivebar {
+        item: item.clone(),
+        popover: popover.clone(),
+        content: content.clone(),
+        target,
+        _icon_rgba: icon_rgba,
+    });
     // DIAGNOSTIC (HITL 2026-12-19, remove before ship): catch the foreign
     // exception AT ITS SOURCE and log the reason — an NSException unwinding
     // into Rust frames aborts the whole process (Rust cannot catch foreign
