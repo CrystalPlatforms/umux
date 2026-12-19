@@ -213,6 +213,10 @@ fn fg_group_leader(entry: &PtyEntry) -> Option<i32> {
 /// user typed). Several children — a shim, job processes — answer with the
 /// lowest pid: snapshot order is system-dependent, so pick deterministically.
 /// Pure — unit-tested on every platform.
+// The production caller sits in the `#[cfg(windows)]` `fg_group_leader`, so on
+// unix this compiles unused; the lint stays off to keep the every-platform
+// unit tests below valid on all three OSes.
+#[allow(dead_code)]
 fn pick_fg_child(parent_of: &std::collections::HashMap<u32, u32>, shell: u32) -> Option<u32> {
     parent_of
         .iter()
@@ -227,6 +231,9 @@ fn pick_fg_child(parent_of: &std::collections::HashMap<u32, u32>, shell: u32) ->
 /// shell continuing, not a program — descend. The first different-named
 /// child is the program; a chain that ends inside wrappers is an idle shell
 /// (None). Bounded walk: pid reuse cannot turn it into a cycle. Pure.
+// Production caller is the `#[cfg(windows)]` `fg_group_leader`; on unix this
+// compiles unused — same every-platform-tests reasoning as `pick_fg_child`.
+#[allow(dead_code)]
 fn fg_descend_wrappers(
     parent_of: &std::collections::HashMap<u32, u32>,
     shell: u32,

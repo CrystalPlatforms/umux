@@ -902,7 +902,7 @@ pub fn menu_items(app: &App, kind: &MenuKind) -> Vec<Option<MenuAction>> {
         // A pane's menu mirrors the desktop's TAB menu (the splits target
         // the pane's tab), plus the pane's own focus/close.
         MenuKind::Pane(pane_id) => {
-            let mut items = vec![
+            let items = vec![
                 Some(MenuAction::NewWorkspace),
                 Some(MenuAction::NewGroup),
                 None,
@@ -1129,7 +1129,9 @@ enum SidebarRow {
     },
 }
 
-pub(crate) fn sidebar_rows(app: &App) -> Vec<SidebarRow> {
+// Module-private on purpose: `SidebarRow` is private, and every caller
+// (sidebar render, hit-test, context menu) lives in this file.
+fn sidebar_rows(app: &App) -> Vec<SidebarRow> {
     let tree = app.model.sidebar_tree();
     let tree_ref = &tree;
     let collapsed: Vec<String> = tree

@@ -1,4 +1,8 @@
-import '@testing-library/jest-dom'
+// The /vitest entry registers the jest-dom matchers with vitest's expect AND
+// augments vitest's Assertion types. The bare import stopped type-augmenting
+// when vitest 5 moved Assertion off chai (toBeInTheDocument disappeared from
+// tsc, 2026-12-19).
+import '@testing-library/jest-dom/vitest'
 
 // jsdom does not ship ResizeObserver. TerminalSurface uses it to re-fit xterm
 // when its container resizes (split / divider drag). Stub it as a no-op so the

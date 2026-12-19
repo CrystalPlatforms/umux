@@ -193,14 +193,22 @@ describe('ImportWizard: shared mechanics', () => {
 
 // --- the cmux source (the #59 pipeline, end to end) ---------------------------
 
+// vitest 5: a bare vi.fn() carries the wide Mock<Procedure | Constructable>
+// type that no longer fits a concrete slot — hand vi.fn a typed async
+// implementation so inference produces the narrow shape cmuxImportSource wants.
+type ReadSources = () => Promise<{ config: string | null; session: string | null }>
+
 function renderCmux(
-  overrides: { onReadSources?: ReturnType<typeof vi.fn> } = {},
+  overrides: { onReadSources?: ReadSources } = {},
 ) {
   const onApply = vi.fn()
   const onClose = vi.fn()
   const onReadSources =
     overrides.onReadSources ??
-    vi.fn().mockResolvedValue({ config: configText, session: sessionText })
+    vi.fn(async (): Promise<{ config: string | null; session: string | null }> => ({
+      config: configText,
+      session: sessionText,
+    }))
   const liveState = createWorkspace(emptyState, 'Project A') as WorkspaceState
   const source = cmuxImportSource({ liveState, onReadSources, onApply, onClose })
   const view = render(<ImportWizard source={source} />)
@@ -280,7 +288,7 @@ describe('ImportWizard: cmux source', () => {
 
   it('reports a malformed cmux source as an error with no chooser', async () => {
     const { getByTestId, queryByTestId, onApply } = renderCmux({
-      onReadSources: vi.fn().mockResolvedValue({ config: null, session: '{broken' }),
+      onReadSources: vi.fn(async () => ({ config: null, session: '{broken' })),
     })
 
     await waitFor(() => expect(getByTestId('wizard-error')).toBeTruthy())
@@ -291,7 +299,7 @@ describe('ImportWizard: cmux source', () => {
 
   it('shows the empty state when cmux has no data', async () => {
     const { getByTestId, queryByTestId } = renderCmux({
-      onReadSources: vi.fn().mockResolvedValue({ config: null, session: null }),
+      onReadSources: vi.fn(async () => ({ config: null, session: null })),
     })
     await waitFor(() => expect(getByTestId('wizard-empty')).toBeTruthy())
     expect(queryByTestId('wizard-preview-tree')).toBeNull()
