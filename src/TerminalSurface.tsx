@@ -20,6 +20,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Terminal as XTerm } from '@xterm/xterm'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { openUrl } from '@tauri-apps/plugin-opener'
 import '@xterm/xterm/css/xterm.css'
 import { clipboardAction } from './clipboardShortcut'
 import { WriteBatcher } from './WriteBatcher'
@@ -40,6 +41,10 @@ function loadTerminalEngine() {
   return Promise.all([
     import('@xterm/xterm'),
     import('@xterm/addon-webgl'),
+    // #169: URL detection for rendered terminal text. Same lazy path — the
+    // addon is small but it is still parse work the first paint must not
+    // wait for.
+    import('@xterm/addon-web-links'),
   ] as const)
 }
 
@@ -148,7 +153,7 @@ export function TerminalSurface({
     let teardown: (() => void) | null = null
 
     const boot = async () => {
-      const [{ Terminal }, { WebglAddon }] = await loadTerminalEngine()
+      const [{ Terminal }, { WebglAddon }, { WebLinksAddon }] = await loadTerminalEngine()
       if (cancelled) return
 
       // The transport decides the command/event family (see the open section
@@ -204,6 +209,20 @@ export function TerminalSurface({
           webgl = undefined // no usable WebGL: the DOM renderer still works
         }
       }
+
+      // Clickable links (#169): the addon detects URLs in the rendered grid
+      // (all schemes it recognizes — http/https and friends, not just
+      // localhost) and hands each CLICK to the handler below. The click goes
+      // to the opener plugin — the same system-browser path the sidebar
+      // ports tooltip uses (#72) — never window.open, which the webview
+      // would silently drop. Drag-select stays untouched: the addon fires
+      // the handler only on a plain click on a link, not on a selection.
+      const links = new WebLinksAddon((_event, uri) => {
+        void openUrl(uri).catch((err: unknown) =>
+          console.error('open link failed:', err),
+        )
+      })
+      term.loadAddon(links)
 
       // Ctrl+Shift+C copies the current selection to the clipboard instead of
       // reaching the shell; Ctrl+Shift+V pastes (HITL 2026-09-10 — the chord

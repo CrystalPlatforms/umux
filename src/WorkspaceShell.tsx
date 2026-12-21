@@ -137,6 +137,8 @@ import { type NotificationTarget } from './notificationRouting'
 import { aiCliNameOf } from './aiCli'
 import { SettingsDialog } from './SettingsDialog'
 import { CloseConfirmDialog } from './CloseConfirmDialog'
+import { WhatsNewDialog } from './WhatsNewDialog'
+import { checkWhatsNew, WHATS_NEW_STORAGE_KEY, type WhatsNewCheck } from './whatsNew'
 import {
   ImportWizard,
   cmuxImportSource,
@@ -1554,6 +1556,32 @@ export function WorkspaceShell() {
       alive = false
     }
   }, [])
+  // The one-time "What's new" card (#170): when the installed version differs
+  // from the last-seen one (stored locally at every card dismissal), the card
+  // shows ONCE after the update relaunch, and closing it records the new
+  // version. First runs (nothing stored) and versions without notes stay
+  // quiet — the whole decision matrix lives in whatsNew.ts, unit-tested.
+  const [whatsNew, setWhatsNew] = useState<WhatsNewCheck | null>(null)
+  useEffect(() => {
+    let alive = true
+    getVersion()
+      .then((v) => {
+        if (!alive || typeof v !== 'string' || v === '') return
+        const lastSeen = window.localStorage.getItem(WHATS_NEW_STORAGE_KEY)
+        const check = checkWhatsNew(v, lastSeen)
+        if (check.show) setWhatsNew(check)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [])
+  const closeWhatsNew = () => {
+    if (whatsNew != null) {
+      window.localStorage.setItem(WHATS_NEW_STORAGE_KEY, whatsNew.version)
+    }
+    setWhatsNew(null)
+  }
   // The detected-shell list (#77, v1.6.0). #78 extends this beyond the
   // Settings dialog: the tab-bar arrow must know the shell count at RENDER
   // time, so the probe now also runs ONCE at boot (the Settings-open refresh
@@ -5621,6 +5649,17 @@ export function WorkspaceShell() {
           confirmLabel="Delete"
           onConfirm={confirmPendingDelete}
           onCancel={() => setPendingDelete(null)}
+        />
+      )}
+
+      {/* The one-time after-update card (#170). Shown only when the boot
+          check decided "show" (see the effect above); dismissal records the
+          version so the card never returns for it. */}
+      {whatsNew != null && (
+        <WhatsNewDialog
+          version={whatsNew.version}
+          notes={whatsNew.notes ?? []}
+          onClose={closeWhatsNew}
         />
       )}
 

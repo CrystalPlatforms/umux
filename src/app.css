@@ -2536,3 +2536,27 @@ button.settings-footnote__path:hover {
     animation: none;
   }
 }
+
+/* What's new card (issue 170) — the one-time after-update modal. The notes
+   list and the link row ride the shared modal-card shell; only the two
+   blocks the shared shell has no shape for get their own rules. */
+.whats-new-card {
+  max-width: 460px;
+}
+
+.whats-new-notes {
+  margin: 0;
+  padding: 0 0 14px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.whats-new-links {
+  display: flex;
+  justify-content: flex-start;
+  gap: 10px;
+  padding-bottom: 14px;
+}

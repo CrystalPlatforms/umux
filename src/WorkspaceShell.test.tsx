@@ -33,9 +33,12 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 // Boundary: the app version API (#107). The shell reads the installed
 // version once on mount to feed the Settings updater row; a fixed string
-// keeps every existing invoke-count assertion untouched.
+// keeps every existing invoke-count assertion untouched. The #170 tests flip
+// it to a released version via appVersionState.version (their beforeEach
+// resets it to this default, so nothing else sees the flip).
+const appVersionState = vi.hoisted(() => ({ version: '0.0.0-test' }))
 vi.mock('@tauri-apps/api/app', () => ({
-  getVersion: () => Promise.resolve('0.0.0-test'),
+  getVersion: () => Promise.resolve(appVersionState.version),
 }))
 
 // Boundary: the opener plugin (#72) — a port click hands the localhost URL
@@ -157,6 +160,7 @@ vi.mock('./TerminalSurface', () => ({
 
 import { WorkspaceShell } from './WorkspaceShell'
 import { COLOR_PALETTE } from './workspaces'
+import { WHATS_NEW_STORAGE_KEY } from './whatsNew'
 
 /// Open the sidebar's create form via the header "+" dropdown (round 2:
 /// ONE button unfolds the New workspace / New group choice).
@@ -6003,5 +6007,71 @@ describe('WorkspaceShell livebar macOS mirror', () => {
     } finally {
       uaSpy.mockRestore()
     }
+  })
+})
+
+// The one-time "What's new" card after an update relaunch (#170). The glue
+// under test: read version + last-seen at boot, render the card only when
+// checkWhatsNew says show, record the version when it closes. The decision
+// matrix itself lives in whatsNew.test.ts, the card rendering in
+// WhatsNewDialog.test.tsx — these tests pin the WIRING.
+describe("WorkspaceShell — What's new after update (#170)", () => {
+  beforeEach(() => {
+    // This describe sits OUTSIDE the main WorkspaceShell describe, so it
+    // carries its own boot setup. localStorage is jsdom-real — clear it so
+    // one test's last-seen version never leaks into the next.
+    window.localStorage.clear()
+    appVersionState.version = '0.0.0-test'
+    invokeMock.mockReset()
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_workspaces') return Promise.resolve({ workspaces: [] })
+      return Promise.resolve(undefined)
+    })
+  })
+
+  it('shows the card once after an update and stores the version on close', async () => {
+    appVersionState.version = '2.0.4'
+    window.localStorage.setItem(WHATS_NEW_STORAGE_KEY, '2.0.3')
+
+    const { unmount } = render(<WorkspaceShell />)
+
+    expect(await screen.findByTestId('whats-new-dialog')).toBeTruthy()
+    expect(screen.getByText("What's new in umux 2.0.4")).toBeTruthy()
+
+    // Dismiss: the dialog goes AND the version is remembered.
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    expect(screen.queryByTestId('whats-new-dialog')).toBeNull()
+    expect(window.localStorage.getItem(WHATS_NEW_STORAGE_KEY)).toBe('2.0.4')
+
+    // Remount: seen is seen — the card never comes back for this version.
+    unmount()
+    render(<WorkspaceShell />)
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('load_workspaces'))
+    expect(screen.queryByTestId('whats-new-dialog')).toBeNull()
+  })
+
+  it('shows on a first launch — no stored version reads as changed (HITL fix)', async () => {
+    appVersionState.version = '2.0.4'
+    render(<WorkspaceShell />)
+    expect(await screen.findByTestId('whats-new-dialog')).toBeTruthy()
+    // And closing it records the version, so it never returns.
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    expect(screen.queryByTestId('whats-new-dialog')).toBeNull()
+    expect(window.localStorage.getItem(WHATS_NEW_STORAGE_KEY)).toBe('2.0.4')
+  })
+
+  it('stays quiet when the version was already seen', async () => {
+    window.localStorage.setItem(WHATS_NEW_STORAGE_KEY, '0.0.0-test')
+    render(<WorkspaceShell />)
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('load_workspaces'))
+    expect(screen.queryByTestId('whats-new-dialog')).toBeNull()
+  })
+
+  it('stays quiet for a version without notes (dev builds, bare releases)', async () => {
+    appVersionState.version = '9.9.9-dev'
+    window.localStorage.setItem(WHATS_NEW_STORAGE_KEY, '2.0.3')
+    render(<WorkspaceShell />)
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('load_workspaces'))
+    expect(screen.queryByTestId('whats-new-dialog')).toBeNull()
   })
 })

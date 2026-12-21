@@ -70,6 +70,22 @@ const writeMock = vi.fn()
 const onDataMock = vi.fn()
 const onResizeMock = vi.fn()
 const disposeMock = vi.fn()
+// #169: addons loaded onto the terminal (webgl, web-links) — recorded so a
+// test can assert a given addon was attached.
+const loadAddonMock = vi.fn()
+// #169: the web-links addon's click handler — captured at construction so a
+// test can fire a URI through it like a user click on a rendered link. The
+// real signature is (event: MouseEvent, uri: string); the tests pass a stub
+// event, since the surface never touches it.
+const webLinksHandler = vi.hoisted(() => ({
+  handler: null as null | ((event: MouseEvent, uri: string) => void),
+}))
+// Boundary: the opener plugin (#169) — a link click hands the URL to the
+// system browser, the same path the sidebar ports tooltip uses (#72).
+const openUrlMock = vi.fn()
+vi.mock('@tauri-apps/plugin-opener', () => ({
+  openUrl: (...args: unknown[]) => Promise.resolve(openUrlMock(...args)),
+}))
 // The options object the surface passed to `new Terminal(...)` — lets tests
 // pin render-affecting config (e.g. the platform terminal font stack).
 let terminalOpts: {
@@ -90,7 +106,7 @@ vi.mock('@xterm/xterm', () => ({
       terminalOpts = opts ?? null
       lazyProbe.constructed++
     }
-    loadAddon() {}
+    loadAddon = loadAddonMock
     open() {}
     write = writeMock
     onData = onDataMock
@@ -110,6 +126,18 @@ vi.mock('@xterm/xterm', () => ({
   },
 }))
 
+// #169: the web-links addon stands in as a class that only captures the
+// click handler the surface wires into it — the addon's own URL detection is
+// its business (covered upstream); what umux owns is WHICH handler runs and
+// where a clicked URL goes.
+vi.mock('@xterm/addon-web-links', () => ({
+  WebLinksAddon: class {
+    constructor(handler?: (event: MouseEvent, uri: string) => void) {
+      webLinksHandler.handler = handler ?? null
+    }
+  },
+}))
+
 import { TerminalSurface } from './TerminalSurface'
 
 describe('TerminalSurface', () => {
@@ -125,6 +153,9 @@ describe('TerminalSurface', () => {
     ptyResizeError = null
     panelProcessName = null
     lazyProbe.constructed = 0
+    loadAddonMock.mockClear()
+    webLinksHandler.handler = null
+    openUrlMock.mockClear()
   })
 
   afterEach(() => {
@@ -593,5 +624,30 @@ describe('TerminalSurface', () => {
     })
 
     expect(container.textContent).not.toContain('other panel died')
+  })
+})
+
+// Clickable links in the terminal (#169): umux loads @xterm/addon-web-links
+// with the engine and wires its click handler to the opener plugin, so a
+// click on ANY URL the terminal renders opens the system browser — the same
+// path the sidebar ports tooltip uses (#72), never window.open.
+describe('TerminalSurface — clickable links (#169)', () => {
+  it('attaches the web-links addon with a click handler', async () => {
+    render(<TerminalSurface cwd="/x" />)
+    await waitFor(() => expect(webLinksHandler.handler).toBeTypeOf('function'))
+  })
+
+  it('opens a clicked URL through the opener plugin', async () => {
+    render(<TerminalSurface cwd="/x" />)
+    await waitFor(() => expect(webLinksHandler.handler).toBeTypeOf('function'))
+
+    // The addon fires this for a real user click on a rendered URL:
+    // (event, uri) — the surface only consumes the URI.
+    act(() => {
+      webLinksHandler.handler!({} as MouseEvent, 'http://localhost:5174/')
+    })
+
+    expect(openUrlMock).toHaveBeenCalledTimes(1)
+    expect(openUrlMock).toHaveBeenCalledWith('http://localhost:5174/')
   })
 })
