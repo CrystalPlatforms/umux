@@ -1,4 +1,4 @@
-# umux v2.7.0 — landing page redesign (LP update)
+# umux v2.7.0 — PRD landing page redesign
  
 **Status:** discovery complete, confirmed by the PO on 2026-12-24.
 **Replaces:** the *landing rebuild* part of [`umux-v2.7.0-prd.md`](./umux-v2.7.0-prd.md) (story #149, the refresh half of #150, and #151). The documentation scope (`/docs`, stories #152–#162) stays in v2.7.0 and is built later on top of this new base, **using Creu**.
