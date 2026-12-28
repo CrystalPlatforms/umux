@@ -11,10 +11,14 @@
 // to brand-new users.
 //
 // Content: a hardcoded per-version notes map, updated with each release the
-// way the version bump is. Chosen over a GitHub fetch deliberately (PO
-// round): it works offline, honors the zero-cost policy, and adds no network
-// error surface to the boot path. A version without an entry (dev builds, a
-// forgotten notes row) skips the modal entirely — never an empty card.
+// way the version bump is. CONTRACT (PO, 2026-12-28): every version ships
+// notes; a release without notes is a HITL fail — each version's
+// carve/dispatch/plan must include its RELEASE_NOTES entry here, bumped in
+// the same change as the version itself. Chosen over a GitHub fetch
+// deliberately (PO round): it works offline, honors the zero-cost policy,
+// and adds no network error surface to the boot path. A version without an
+// entry (dev builds, a forgotten notes row) skips the modal entirely — never
+// an empty card.
 
 // The clickable links the card carries (issue #170): the project site, the
 // GitHub repo, and the changelog (GitHub Releases — the same feed the
@@ -38,6 +42,10 @@ const RELEASE_NOTES: Record<string, string[]> = {
   '2.0.4': [
     'Links printed in the terminal are now clickable — hover a URL from any tool and click to open it in your browser (#169).',
     'After each update umux now greets you with a What\'s new card like this one, with quick links to the website, GitHub and the changelog (#170).',
+  ],
+  '2.2.0': [
+    'Command palette: press Ctrl+Shift+P (Cmd+Shift+P on macOS) to search and run any action from one place (#58).',
+    'Shortcuts are now rebindable in Settings → Shortcuts, with a reset to defaults whenever you want them back (#59).',
   ],
 }
 
