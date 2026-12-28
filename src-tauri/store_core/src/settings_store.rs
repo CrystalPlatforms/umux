@@ -16,6 +16,7 @@
 // stale key in an old settings.json parses as an unknown field and is
 // ignored.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -202,6 +203,147 @@ where
     })
 }
 
+// --- shortcuts (v2.2.0, #172) ---------------------------------------------------
+//
+// The keyboard rebinding map: action id -> canonical chord, ONE settings
+// field for the whole surface (plan decision 4). The action list and the
+// DEFAULT bindings below mirror the frontend's ActionRegistry
+// (`src/actionRegistry.ts` — issue F1 lands it; until then `src/shortcuts.ts`'s
+// Command union + TABLE/ARROWS are the source of truth). SHARED CONTRACT, two
+// languages: the id list, the default table and the chord grammar must stay
+// identical on both sides — the parity tests pin them (the accent
+// `is_strict_accent_hex` twin pattern).
+//
+// LOAD is junk-tolerant PER ENTRY (the segments/labels lesson at map scale):
+// an unknown action id or a chord failing [`is_valid_chord`] is dropped
+// alone — that action falls back to its default and the other entries
+// survive. SET is strict (the CLI's `settings set shortcut-<id>` refuses
+// junk naming the rule). Absent key / empty map = every action on its
+// default, so every pre-v2.2.0 settings.json loads unchanged.
+//
+// The map is a BTreeMap (not a std HashMap): a std HashMap serializes in a
+// randomized order, which would reshuffle settings.json's bytes on every
+// save; BTreeMap keeps a same-settings file byte-stable (the round-trip
+// byte-identity AC). The WIRE shape the plan fixes — a JSON object of
+// id -> chord strings under the camelCase key `shortcuts` — is unchanged.
+
+/// v2.2.0 (#172): every rebindable action id — the app command layer (plan
+/// decision 2): the ten `Command`s of `src/shortcuts.ts` plus
+/// `open-command-palette` (the v2.2.0 palette). (The plan's "12 actions"
+/// counts `open-settings` twice — it is already one of the ten; the real
+/// surface is these eleven.)
+pub const SHORTCUT_ACTIONS: [&str; 11] = [
+    "new-workspace",
+    "new-tab",
+    "next-workspace",
+    "prev-workspace",
+    "split-horizontal",
+    "split-vertical",
+    "close-panel",
+    "toggle-zoom",
+    "jump-to-unread",
+    "open-command-palette",
+    "open-settings",
+];
+
+/// v2.2.0 (#172): the default binding per action — exactly the chords
+/// `src/shortcuts.ts` ships today (N/T/H/E/W/Z/U, the two arrows,
+/// `Meta+,`) plus the palette's `Ctrl+Shift+P` (plan decision 3).
+pub const DEFAULT_SHORTCUTS: [(&str, &str); 11] = [
+    ("new-workspace", "Ctrl+Shift+N"),
+    ("new-tab", "Ctrl+Shift+T"),
+    ("next-workspace", "Ctrl+Shift+ArrowRight"),
+    ("prev-workspace", "Ctrl+Shift+ArrowLeft"),
+    ("split-horizontal", "Ctrl+Shift+H"),
+    ("split-vertical", "Ctrl+Shift+E"),
+    ("close-panel", "Ctrl+Shift+W"),
+    ("toggle-zoom", "Ctrl+Shift+Z"),
+    ("jump-to-unread", "Ctrl+Shift+U"),
+    ("open-command-palette", "Ctrl+Shift+P"),
+    ("open-settings", "Meta+,"),
+];
+
+/// The default chord of a known action id (`None` for an unknown id).
+pub fn default_shortcut(action: &str) -> Option<&'static str> {
+    DEFAULT_SHORTCUTS
+        .iter()
+        .find(|(id, _)| *id == action)
+        .map(|(_, chord)| *chord)
+}
+
+/// v2.2.0 (#172): the ONLY chord shapes a `shortcuts` entry may hold — the
+/// three rebinding families plus the settings slot, exact-case (strict SET,
+/// junk-drops-on-LOAD; the accent uppercase precedent):
+/// - `Ctrl+Shift+<letter>` — one ASCII letter, canonical uppercase
+/// - `Ctrl+Shift+<digit>` — one ASCII digit
+/// - `Ctrl+Shift+<ArrowKey>` — ArrowUp / ArrowDown / ArrowLeft / ArrowRight
+/// - `Meta+,` — the open-settings macOS slot
+/// Plain Ctrl+letter, bare keys and Alt/Meta+letter chords are exactly what
+/// the shell keeps for the terminal — the AC3 rule this grammar encodes
+/// ("rebinding changes the KEY, never the modifier family", plan decision 3).
+pub fn is_valid_chord(chord: &str) -> bool {
+    let parts: Vec<&str> = chord.split('+').collect();
+    match parts.as_slice() {
+        ["Ctrl", "Shift", key] => {
+            let bytes = key.as_bytes();
+            (bytes.len() == 1 && (bytes[0].is_ascii_uppercase() || bytes[0].is_ascii_digit()))
+                || matches!(*key, "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight")
+        }
+        ["Meta", ","] => true,
+        _ => false,
+    }
+}
+
+/// v2.2.0 (#172): the action (if any) whose EFFECTIVE binding — saved
+/// override, else its [`DEFAULT_SHORTCUTS`] entry — already equals `chord`,
+/// excluding `exclude` itself. The Rust half of the editor's
+/// `findBindingConflict` (plan decision 5: a conflict is a blocked save
+/// naming the other action, never a last-write-wins).
+pub fn find_shortcut_conflict(
+    overrides: &BTreeMap<String, String>,
+    chord: &str,
+    exclude: &str,
+) -> Option<&'static str> {
+    SHORTCUT_ACTIONS.iter().copied().find(|&id| {
+        id != exclude
+            && overrides
+                .get(id)
+                .map(String::as_str)
+                .or_else(|| default_shortcut(id))
+                == Some(chord)
+    })
+}
+
+/// Junk-tolerant LOAD, per entry: only known action ids whose chord passes
+/// [`is_valid_chord`] survive; everything else (an unknown id, a malformed
+/// or non-string chord) is dropped ALONE — the other entries and the rest
+/// of the file always survive. Read as a generic `Value` first:
+/// deserializing straight into the map would ERROR on a non-string value
+/// and fail the whole parse (the sidebarWidth lesson).
+pub fn coerce_shortcuts_value(raw: &Value) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    if let Some(map) = raw.as_object() {
+        for (id, value) in map {
+            if !SHORTCUT_ACTIONS.contains(&id.as_str()) {
+                continue;
+            }
+            if let Some(chord) = value.as_str() {
+                if is_valid_chord(chord) {
+                    out.insert(id.clone(), chord.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+fn deserialize_shortcuts<'de, D>(d: D) -> Result<BTreeMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(coerce_shortcuts_value(&Value::deserialize(d)?))
+}
+
 #[derive(Serialize, Deserialize, PartialEq, Eq, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -300,6 +442,13 @@ pub struct Settings {
     /// Additive: every pre-#166 file loads unchanged.
     #[serde(default, deserialize_with = "deserialize_strict_hex_option")]
     pub bg: Option<String>,
+    /// v2.2.0 (#172): the keyboard rebinding map — action id -> canonical
+    /// chord ([`SHORTCUT_ACTIONS`] / [`DEFAULT_SHORTCUTS`] / [`is_valid_chord`]
+    /// are the contract). Strict on SET, junk-tolerant per entry on LOAD
+    /// ([`coerce_shortcuts_value`]); absent / empty = every action on its
+    /// default. Additive: every pre-v2.2.0 file loads unchanged.
+    #[serde(default, deserialize_with = "deserialize_shortcuts")]
+    pub shortcuts: BTreeMap<String, String>,
 }
 
 /// The sidebar view switcher's labels (#130, v2.0.0): defaults "Local" /
@@ -408,6 +557,7 @@ impl Default for Settings {
             livebar: LivebarSettings::default(),
             accent: None,
             bg: None,
+            shortcuts: BTreeMap::new(),
         }
     }
 }
@@ -538,6 +688,7 @@ mod tests {
             livebar: LivebarSettings::default(),
             accent: None,
             bg: None,
+            shortcuts: BTreeMap::new(),
         };
 
         let text = serialize_settings(&s);
@@ -612,6 +763,7 @@ mod tests {
             },
             accent: None,
             bg: None,
+            shortcuts: BTreeMap::new(),
         };
 
         SettingsStore::new(path.clone()).save(&s).unwrap();

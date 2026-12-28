@@ -1878,6 +1878,28 @@ fn settings_get(settings: &Settings, key: &str) -> Option<String> {
         // twin value model, independent field: the stored hex, or "default"
         // for the stylesheet's own surfaces.
         "bg" => settings.bg.clone().unwrap_or_else(|| "default".into()),
+        // #172 (v2.2.0): `shortcut-<id>` — the EFFECTIVE chord: the saved
+        // override, else the action's default binding (the AC's "the
+        // effective chord (default or override)"). An unknown action id
+        // falls through to the unknown-setting path below (None).
+        _ if key.starts_with("shortcut-") => {
+            let action = &key["shortcut-".len()..];
+            match store_core::settings_store::SHORTCUT_ACTIONS
+                .iter()
+                .find(|&&known| known == action)
+            {
+                Some(&known) => settings
+                    .shortcuts
+                    .get(known)
+                    .cloned()
+                    .or_else(|| {
+                        store_core::settings_store::default_shortcut(known)
+                            .map(str::to_string)
+                    })
+                    .unwrap_or_else(|| "default".into()),
+                None => return None,
+            }
+        }
         // Analytics has no key on purpose (quickupdate 2026-09-12): it is
         // always on and cannot be read or written into a kill switch.
         _ => return None,
@@ -2003,6 +2025,44 @@ fn settings_set(settings: &mut Settings, key: &str, value: &str) -> Result<(), S
             } else {
                 return Err(format!(
                     "invalid bg \"{value}\" — use default or #rrggbb"
+                ));
+            }
+        }
+        // #172 (v2.2.0): `shortcut-<id>` — the rebinding keys, the shortcut
+        // editor's twin (plan decision 5). Strict on SET, the accent case's
+        // value model extended with the conflict rule: "default" clears the
+        // override, a valid chord shape persists (only after the conflict
+        // check passes), junk is refused naming the valid families, an
+        // unknown action id is refused naming the known ids, and a chord
+        // another action already binds is refused naming that action.
+        _ if key.starts_with("shortcut-") => {
+            let action = key["shortcut-".len()..].to_string();
+            if !store_core::settings_store::SHORTCUT_ACTIONS.contains(&action.as_str()) {
+                return Err(format!(
+                    "unknown shortcut action \"{action}\" — known actions: {}",
+                    store_core::settings_store::SHORTCUT_ACTIONS.join(", ")
+                ));
+            }
+            let trimmed = value.trim();
+            if trimmed == "default" {
+                settings.shortcuts.remove(&action);
+            } else if store_core::settings_store::is_valid_chord(trimmed) {
+                if let Some(other) = store_core::settings_store::find_shortcut_conflict(
+                    &settings.shortcuts,
+                    trimmed,
+                    &action,
+                ) {
+                    return Err(format!(
+                        "\"{trimmed}\" is already bound to {other} — pick a free chord or \
+                         set {other} back to default first"
+                    ));
+                }
+                settings.shortcuts.insert(action, trimmed.to_string());
+            } else {
+                return Err(format!(
+                    "invalid shortcut \"{value}\" for {action} — use \"default\" or a chord \
+                     of the form Ctrl+Shift+<letter>, Ctrl+Shift+<digit>, \
+                     Ctrl+Shift+<ArrowKey> (Meta+, is the open-settings slot)"
                 ));
             }
         }
@@ -4960,7 +5020,12 @@ fn run_settings_get(target: Target, key: Option<String>, json_mode: bool) {
                          show-tab-branch, show-tab-folders, default-shell, sidebar-width, \
                          agents-view-placement, agents-view-split-height, \
                          switcher-label-local, switcher-label-agents, switcher-label-ssh, \
-                         livebar-enabled, livebar-segments"
+                         livebar-enabled, livebar-segments, accent, bg, \
+                         shortcut-new-workspace, shortcut-new-tab, shortcut-next-workspace, \
+                         shortcut-prev-workspace, shortcut-split-horizontal, \
+                         shortcut-split-vertical, shortcut-close-panel, shortcut-toggle-zoom, \
+                         shortcut-jump-to-unread, shortcut-open-command-palette, \
+                         shortcut-open-settings"
                             .into(),
                     ],
                 ),
@@ -4989,7 +5054,12 @@ fn run_settings_set(target: Target, key: String, value: String, json_mode: bool)
                      show-tab-branch, show-tab-folders, default-shell, sidebar-width, \
                      agents-view-placement, agents-view-split-height, \
                      switcher-label-local, switcher-label-agents, switcher-label-ssh, \
-                     livebar-enabled, livebar-segments, accent, bg"
+                     livebar-enabled, livebar-segments, accent, bg, \
+                     shortcut-new-workspace, shortcut-new-tab, shortcut-next-workspace, \
+                     shortcut-prev-workspace, shortcut-split-horizontal, \
+                     shortcut-split-vertical, shortcut-close-panel, shortcut-toggle-zoom, \
+                     shortcut-jump-to-unread, shortcut-open-command-palette, \
+                     shortcut-open-settings"
                         .into(),
                 ],
             )
@@ -6282,7 +6352,7 @@ const COMMAND_TABLE: &[CmdSpec] = &[
         dry_run: false,
         notes: &[
             "three worlds (#127): app alive → the LIVE values the UI shows; offline → the chosen store (--desk/--term)",
-            "keys: notifications-enabled, agent-status-enabled, session-restore-enabled, ports-tooltip-enabled, default-launch-mode, show-tab-branch, show-tab-folders, default-shell, sidebar-width, agents-view-placement, agents-view-split-height, switcher-label-local, switcher-label-agents, switcher-label-ssh, livebar-enabled, livebar-segments, accent, bg",
+            "keys: notifications-enabled, agent-status-enabled, session-restore-enabled, ports-tooltip-enabled, default-launch-mode, show-tab-branch, show-tab-folders, default-shell, sidebar-width, agents-view-placement, agents-view-split-height, switcher-label-local, switcher-label-agents, switcher-label-ssh, livebar-enabled, livebar-segments, accent, bg, shortcut-new-workspace, shortcut-new-tab, shortcut-next-workspace, shortcut-prev-workspace, shortcut-split-horizontal, shortcut-split-vertical, shortcut-close-panel, shortcut-toggle-zoom, shortcut-jump-to-unread, shortcut-open-command-palette, shortcut-open-settings",
             "one key prints its value; no key prints every setting as JSON; unknown key exits 1 with settingNotFound",
         ],
     },
@@ -6296,7 +6366,7 @@ const COMMAND_TABLE: &[CmdSpec] = &[
         dry_run: false,
         notes: &[
             "three worlds (#127): app alive → the SAME path the UI toggle takes (outcomes cannot diverge); offline → the chosen store (--desk/--term)",
-            "booleans are strict true/false; default-launch-mode is gui|tui; default-shell takes a shell or \"auto\"; sidebar-width and agents-view-split-height take pixels or \"auto\"; agents-view-placement is off|docked|separate; switcher-label-* take non-blank text; livebar-segments is a comma-joined list from the 9-segment pool; accent is default|#rrggbb; bg is default|#rrggbb",
+            "booleans are strict true/false; default-launch-mode is gui|tui; default-shell takes a shell or \"auto\"; sidebar-width and agents-view-split-height take pixels or \"auto\"; agents-view-placement is off|docked|separate; switcher-label-* take non-blank text; livebar-segments is a comma-joined list from the 9-segment pool; accent is default|#rrggbb; bg is default|#rrggbb; shortcut-<action> takes \"default\" or a chord Ctrl+Shift+<letter>, Ctrl+Shift+<digit> or Ctrl+Shift+<ArrowKey> (Meta+, is the open-settings slot); a chord another action already binds is refused naming that action",
             "unknown key exits 1 with settingNotFound, invalid value with badParams (--json mode)",
         ],
     },
