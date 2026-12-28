@@ -1,14 +1,29 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-
-## What umux is
-
 umux is an open-source terminal workspace manager (a "cmux alternative") for **Linux (Ubuntu/Wayland), Windows, and macOS**. It's a single Tauri v2 desktop app with its own embedded terminal surface — not a tool that manipulates external windows. Users group terminals into named **workspaces** (typically one per project), each holding **terminal tabs** (separate terminal windows, since issue #37's rework) that split into **any number of resizable panels** (unlimited from v0.2.0; originally capped at two). The app inspects the terminal byte stream for AI-CLI completion signals (OSC 9;9 / OSC 99 / OSC 777 escape sequences, which Claude Code emits automatically) and fires a native desktop notification when a long-running task finishes.
 
-The formal spec is the master PRD at `plans/umux-prd.md` (user stories, constraints, Roadmap); `README.md` is the user-facing guide (install, build). Keep both in sync when scope changes. Each roadmap version also has a per-version PRD extract at `plans/umux-vX.Y.Z-prd.md` (v1.5.0 through v2.8.0). **Hotfix decision (PO, 2026-11-15): Core Session retired to macOS-only** — the daemon refuses `core.session.start` off the Mac with the enumerated `coreSessionPlatform` code (the mirror of the macOS `coreRetired` gate, #113), a leftover session record is discarded at daemon restore, Settings on Windows/Linux keeps ONLY the Core (Always-On) switch (no session controls anywhere), and the Windows HKCU autostart artifact wraps the daemon in `conhost.exe --headless` (completing the v1.7.6 P4 delivery — the bare `"path" run --hidden` entry flashed a visible console window at every login; the self-heal rewrites legacy entries to the wrapped form). PRD v1.7.7's Windows/Linux session parity (decisions of 2026-10-19 on #108) is superseded by this decision. **Implementation status: shipped through v1.8.1** (2026-11-13 — v1.8.1 quickupdate: the drag & drop insertion line in scrolled lists drew exactly the scroll offset above the pointer; `dropLineInList` viewport→content conversion shared by the sidebar line and the tab-bar line, drag geometry re-measured on every pointer move, a scroll listener re-targets the drop mid-drag (wheel under a stationary cursor), refresh also after a collapsed group's hover-expand; full frontend suite green, HITL by Adam, tag `v1.8.1`; 2026-11-09 — v1.8.0 Live CLI released: system actions + parity fixture, Live CLI docs, dual-stack dev probe, stories #128–#130 — note: member crate versions MUST move with the workspace version, CI builds `--locked`; 2026-10-27 — v1.7.7 Core Session released (timed awake); 2026-10-09 — umux Core (Always-On) released: the daemon-owned sleep block on all three platforms (macOS IOKit assertion / Windows SetThreadExecutionState / Linux logind inhibitor), the Settings Core section, `umux-storestation core on|off`, `sleepPrevented`+`sleepInstruction` in `umux status --json` under one schema (contract-tested), HITL walked by Adam on real hardware, issues #93–#97, tag `v1.7.5`; 2026-09-30 — umux Storestation released: all seven phases — daemon skeleton, session engine, driver seam, daemon-client + Settings, attach + replay + single instance, crash hardening, autostart — merged from `core` to `main` and shipped inside the normal installers; the v1.6.x feature list stands: unlimited panels, agent status, Settings, session restore, cmux import, offline `umux` CLI, in-app updates, the eight-color palette, the cross-platform shell picker with two default-off metadata switches, the sidebar drag-resize fix; note: the v1.5.0 package shipped as tag **v1.5.1** — no v1.5.0 tag exists). **Roadmap renumbered 2026-09-12 (PO decision; version numbers change ONLY on Adam's explicit call — never renumber or propose renumbering on your own):** **v1.7.0 = umux Storestation** — the optional daemon (off by default) pulled out of the ecosystem: SessionCore in-process/daemon-client drivers, `umux attach`, a Storestation section in Settings, autostart, headless CLI, shipped inside normal installers; built on branch **`core`**, released from `main`; plus the landing-page revamp (docs section and more — scope set at v1.7.0 planning, story #136); HITL order: **macOS + Windows first, Ubuntu after** → **v1.7.5 = umux Core (Always-On)** — optional sleep-prevention: a Settings switch (off by default); the daemon holds an OS power assertion so the **machine — not the screen** — stays awake with every window closed; best-effort per platform, instructions where the OS refuses (Windows/Linux lid action, macOS on battery); `sleepPrevented` in `umux status --json`; stories #141–#143, discovery 2026-09-20 → **v1.8.0 = Live CLI, RELEASED 2026-11-09** — live CLI + local socket at full app parity (the socket protocol is Storestation's) → **v1.9.0** umux Terminal (TUI; release gate: works on all three platforms) → **v2.0.0** Agents View + unread markers (#56/#57) + the [Local][Agents][SSH] sidebar switcher (renameable labels; Agents placement setting: off default / docked split / separate tab) + **umux Livebar** (#177–#184, discovery 2026-10-28) — umux logo in the system bar (mac menu bar / Windows tray / GNOME top bar); GNOME's AppIndicator opens the native menu on click (no API for a popover — menu lists the agents, "Open Livebar" item opens the panel near the cursor); KDE behaves like mac/win; static icon (mac = monochrome template); click → panel with every agent panel (mirror of the agent-status stream; row click = jump, window opened first if closed; popover closes on outside click/Esc); default row Agent Status|Workspace|Folder from a 9-segment pool (Tab, agent type, git branch/worktree — read async with cache, never under the PTY lock, hidden without git — time running since detection, unread = whole-row underline while needs-input & unviewed, drops on view); Settings section **on by default** (PO exception to off-by-default) with drag&drop segment configurator + live preview row, Livebar-only (Agents View untouched), one config drives panel+menu+preview; lives with the app window, NOT Storestation; X behavior unchanged; listed also in Agent Wall mode; the PO deferred a "Host SSH" segment (2026-10-28 — recorded here only, not in the PRD pool); **macOS Livebar decision (PO, 2026-12-19): the tray menu is RETIRED on macOS — one click on the status item opens ONE surface, a native NSStatusItem + transient NSPopover (`livebar_macos.rs`, objc2): rows are native views with the chip palette (working = pulsing amber dot, needs-attention = static blue, idle = gray), status text in its state color, workspace bright, time right-aligned bright, size pushed via `setContentSize` (the popover ignores `preferredContentSize` changes while shown); the macOS icon is the app icon as an 18×18 pt template; no "Open Livebar" duplicate there; Windows/Linux/GNOME keep tray + menu + panel window, and the panel page carries the same dot/color look — the two fixes ride along: the menu snapshot carries `status`, and main-thread hops catch ObjC exceptions (a glue panic logs, never aborts); **v2.0.3 hotfix (same day): `ensure_on_main` never stored the surface in `STATE` — AppKit's target/action does not retain, so the target and popover deallocated the moment setup returned (installed-app icon could vanish, every click/update path a silent no-op, use-after-free); fix = the `STATE.insert(MacLivebar{…})` owner anchor right after the delegate wiring — release diagnostics ride `log::*` only in dev builds (the log plugin is `cfg!(debug_assertions)`), so field reports from installed apps carry NO `[livebar]` logs** →**v2.1.0** herdr importer + lucide-react icons + spring press feedback + the global accent color (8 palette colors / custom picker / default blue; color-less items follow it; Custom entry in the color menu — stories #139–#140, supersedes v1.5.0's palette-only rule) → **v2.2.0** command palette + shortcut editor (the ActionRegistry is born here) → **v2.3.0** native menus + pinned tabs (menus render from the registry; standing rule #84) → **v2.4.0** teammates/subagents as native panes → **v2.5.0** SSH View (machine list, remote umux control ≥ v1.8.0 over plain SSH — full remote control, NO embedded terminal and NO live panel-output preview; remote-install offer CLI-or-full-app; remote update via the existing updater) → **v2.6.0** multi-window (many OS windows, each its own full view — own sidebar + own workspace set; one process, one store, one Settings; per-window setup persists — stories #137–#138) → **v2.7.0 = docs on the landing page + landing rebuild** (Vite + React + shadcn, theme from `crs-assets/crs-theme.css` via tweakcn, Tabler icons; docs sections Desktop / Terminal / CLI / Bugs, per-doc "Copy for AI" .md; discovery 2026-10-27) → **v2.8.0** Agent Wall (added 2026-10-28; one action scatters every recognized agent panel into its own minimal okienko tiled on one monitor while the main window hides completely; manager window + "Reconnect" restores the exact pre-scatter layout; needs-input okienka flash their border and keep a persistent frame; stories #163–#176) → **v2.9.0 reserved** ("wyjdzie w praniu"). **The umux Ecosystem — umux Bridge, umux Application (PWA), umux NativeApp for Android (iOS dropped 2026-11-09 — the PWA is the iOS path, PO decision; the iOS SwiftUI prototype stays in `NativeApps/` as a reference) and the v3.0.0 finale — lives on the `development` branch with its own PRD there; `main` carries no ecosystem scope beyond v1.7.0 (Storestation).** Standing rule (story #101): every interactive element ships with spring press feedback from day one.
+## Directory map
 
-## Commands
+- `src/` — React + TS frontend (entry `main.tsx` → `App.tsx`), tests next to the sources
+- `src-tauri/` — Rust workspace: the app (`src/`) plus the crates `cli/`, `session_core/`, `store_core/`, `storestation/`, `tui/`
+- `landing/` — public website, deployed by Cloudflare Pages
+- `plans/` — PRDs and implementation plans
+- `crs-assets/` — the PO's design assets
+- `.github/workflows/` — CI and release builds
+- `dist/`, `vite.config.js`, `*.tsbuildinfo` — generated and gitignored, don't edit
+
+<important if="you are planning work, checking scope, or need the roadmap">
+
+- `plans/umux-prd.md` is the master PRD and the source of truth; on any conflict it wins. Each version has an extract `plans/umux-vX.Y.Z-prd.md`. `README.md` is the user guide. Keep them in sync when scope changes.
+- Latest release: **v2.0.4**. Upcoming: v2.1.0 herdr importer, icons, press feedback, accent color → v2.2.0 command palette + shortcut editor → v2.3.0 native menus + pinned tabs → v2.4.0 teammates as panes → v2.5.0 SSH View → v2.6.0 multi-window → v2.7.0 landing redesign + docs → v2.8.0 Agent Wall → v2.9.0 reserved.
+- Version numbers change only on Adam's explicit call. Never renumber or propose renumbering.
+- The Ecosystem (Bridge, PWA, Android app, v3.0.0) lives on the `development` branch with its own PRD.
+- Check what is actually implemented before assuming a planned component exists.
+- **Never create PRD-type GitHub issues.** A PRD lives in `plans/` only, even when a skill says to file it as an issue.
+
+</important>
+
+<important if="you need to run commands to build, test, or run the app or the landing">
 
 Frontend (from repo root):
 - `npm run dev` — Vite dev server only (port 5173).
@@ -23,7 +38,9 @@ Full app (Rust + frontend together, via Tauri):
 
 Frontend tests use **Vitest + jsdom + @testing-library/react**. Vitest config lives inline in `vite.config.ts` (globals enabled, setup file `src/setupTests.ts`) — there is no separate vitest config. Rust tests exist: `src-tauri/cli/tests/` and `src-tauri/storestation/tests/` — run `cargo test` from `src-tauri/`.
 
-## Architecture (target, per the PRD)
+</important>
+
+<important if="you are changing backend or frontend structure, or adding a module">
 
 Two-process Tauri model. The **Rust backend** (`src-tauri/`) owns everything OS- and I/O-bound; the **React + TS frontend** (`src/`) renders the terminal and workspace UI. They communicate via Tauri `invoke` commands (frontend→backend) and Tauri event channels (backend→frontend, primarily the PTY output stream).
 
@@ -48,36 +65,76 @@ Key data flows (design these against):
 
 The modules marked *(deep)* are intended to have small interfaces hiding large, OS-specific implementations, and to be unit-testable in isolation. Preserve those interfaces when implementing.
 
-## Hard constraints (from the PRD — do not drift without a decision)
+</important>
 
-- **Platforms:** Linux (Ubuntu/Wayland is the reference), Windows 10+, macOS 11+ (universal binary). X11 sessions untested. Windows/macOS builds land at v1.0.0.
-- **Panels:** unlimited per workspace (decided Aug 2026 — supersedes the original two-panel cap). PaneLayout enforces a sensible per-panel minimum. **Tabs:** terminal windows inside a workspace (issue #37 rework, Adam's correction — tabs are NOT workspaces); agent-status chips stay on the workspace rows in the sidebar, never on tabs.
+<important if="you are building or changing any feature">
+
 - Completion detection relies **solely on OSC escape sequences** — no process polling or output pattern matching.
 - **Normal terminal output must be byte-identical** whether or not the OSC parser is active (OscParser only passes bytes through and extracts events; it never mutates terminal output).
+- Out of scope on `main`: browser integration, git integration, custom theming, cross-machine sync. Plugins are Beyond the Ecosystem; the background session server is **v1.7.0 (umux Storestation)**; mobile (the Android NativeApp; iOS via the PWA) and remote access live in the Ecosystem on the `development` branch (see PRD Roadmap).
+- Every interactive element ships with spring press feedback from day one (story #101).
+
+</important>
+
+<important if="you are changing platform-specific code or packaging">
+
+- **Platforms:** Linux (Ubuntu/Wayland is the reference), Windows 10+, macOS 11+ (universal binary). X11 sessions untested. Windows/macOS builds land at v1.0.0.
+- **Zero-cost policy:** builds stay unsigned (no paid certificates); Gatekeeper/SmartScreen first-run workarounds are documented in the README.
+
+</important>
+
+<important if="you are changing panels, tabs, or the sidebar">
+
+- **Panels:** unlimited per workspace (decided Aug 2026 — supersedes the original two-panel cap). PaneLayout enforces a sensible per-panel minimum. **Tabs:** terminal windows inside a workspace (issue #37 rework, Adam's correction — tabs are NOT workspaces); agent-status chips stay on the workspace rows in the sidebar, never on tabs.
+
+</important>
+
+<important if="you are changing Storestation, the daemon, session replay, or PTY ids">
+
 - **Replay is a reconstruction, not verbatim history** — the daemon's scrollback replay realigns its window to escape-sequence boundaries (#115) and strips terminal-interrogation sequences (#120, `session_core::queries`, wired in `registry.rs::subscribe`): a fresh xterm ANSWERED replayed DA/DSR/CPR/DECRQM/XTGETTCAP/OSC-`?` probes into the live shell — the `1;2c1;2c…` / `11;rgb:…` macOS restart garbage, one more echo per reattach. The LIVE stream (ring capture, subscriber fan-out) stays byte-identical. The filter lives in the **daemon binary**: the version gate never replaces a same-version daemon, so testing replay changes needs `cargo build --workspace` (dev otherwise connects to the old installed daemon) **plus `umux-storestation stop`** (kills sessions; echo already recorded in old rings as plain text cannot be filtered — only fresh sessions are clean).
 - **Daemon sessions' app ids start at 2³¹** (`DAEMON_APP_ID_BASE`, #120): in-process PtyService and the daemon id map both minted from 0 on the shared `pty_output` channel, so a mixed-backend moment (boot fallback while the daemon is unreachable, a wedged daemon that recovers) made two panels share one numeric id — history in the wrong tab, another panel's folder name, crossed keystrokes. SSH dodged the same class with its own event channel; daemon panels must stay on the disjoint range.
+- Core Session (timed awake) is macOS only; Windows and Linux keep only the Core (Always-On) switch.
+
+</important>
+
+<important if="you are changing notifications or the Livebar">
+
 - **Notifications are stable on Linux** — don't change their behavior; only verify portability to Windows/macOS.
 - **macOS notifications split bundled/dev (#68 + #119):** the bundled .app posts through UNUserNotificationCenter via `mac-notification-sys` (a direct dep; the delegate is the ONLY way to learn WHICH notification was clicked — the plugin doesn't expose it), attributed as umux, with the click payload → `notification_activated` → shell navigation; osascript is its delivery fallback. The **unbundled dev binary posts through osascript** (always arrives, no click payload — banners can't carry one). UNUserNotificationCenter from a dev process is dead on this machine: spoofing `com.umux.app` swallowed every post and spoofing `com.apple.Terminal` delivered nothing (2026-10-26) — don't "simplify" the dev/bundled split away.
-- **Zero-cost policy:** builds stay unsigned (no paid certificates); Gatekeeper/SmartScreen first-run workarounds are documented in the README.
-- Out of scope on `main`: browser integration, git integration, custom theming, cross-machine sync. Plugins are Beyond the Ecosystem; the background session server is **v1.7.0 (umux Storestation)**; mobile (the Android NativeApp; iOS via the PWA) and remote access live in the Ecosystem on the `development` branch (see PRD Roadmap).
+- macOS Livebar is one `NSStatusItem` + popover, no tray menu; the surface must be kept in `STATE`, AppKit does not retain it. Installed builds write no logs.
 
-## Repo layout notes
+</important>
 
-- Frontend sources: `src/` — entry `main.tsx` → `App.tsx` (currently renders `<EmptyState />`).
-- Backend sources: `src-tauri/src/` — `main.rs` calls `app_lib::run()` in `lib.rs`. The Cargo package is named `app` (lib `app_lib`).
-- Planning artifacts: `plans/` — `umux-prd.md` is the master PRD (source of truth) and each roadmap version has a per-version extract `umux-vX.Y.Z-prd.md` (v0.2.0 → v2.0). Implementation plans from `/carve` land in `plans/` when created. Discovery decisions are merged into the PRDs — the old standalone discovery/plan files were removed in the 2026-08-31 cleanup. The PRD drives `/carve` and `/dispatch` — **check what is actually implemented before assuming any planned component exists.**
-- `dist/`, `vite.config.js`, and `*.tsbuildinfo` are generated artifacts and gitignored — don't hand-edit them.
+<important if="you are bumping a version or releasing">
 
-## Working on this repo
+- Workspace member crate versions move with the app version; CI builds with `--locked`.
+
+</important>
+
+<important if="you are explaining work or next steps to the user">
 
 The product owner (Adam) does not write code; implementation is done by Claude Code, with Adam reviewing output and testing locally on Ubuntu/Wayland. Keep explanations and next-steps step-by-step and beginner-friendly, and frame acceptance against Adam actually running the app on his machine.
 
-## Landing page — Adam accepts before it goes live
+</important>
 
-Cloudflare Pages deploys `landing/` from `main` automatically, so **pushing landing changes to `main` IS publishing them**. Standing rule (Adam, 2026-09-30): every landing edit (HTML/copy/assets) is shown to Adam for acceptance FIRST — preview locally (`npx serve landing` from the repo root, or paste the rendered sections), and push to `main` only after his explicit OK. Code (app/CLI/daemon) follows the normal TDD → HITL-test flow; the landing is the public storefront and gets a review gate.
+<important if="you are changing anything under `landing/`">
 
-**v2.7 landing rebuild + docs — discovery DONE, /carve deferred to build time (Adam, 2026-10-27/28; PRD: [`plans/umux-v2.7.0-prd.md`](plans/umux-v2.7.0-prd.md), stories #149–#162, 29 questions in 4 series, all PO-confirmed):** `landing/` becomes a full Vite + React + shadcn app — Crystal theme (`crs-assets/crs-theme.css`) ported via tweakcn, light/dark toggle (default = system preference), Tabler icons, GoatCounter carried over, the content guard tests (no-telemetry copy rule etc.) ported to the new app; **SSG/pre-render every route at build** (Pagefind indexes the static HTML — a pure SPA would give it nothing to index); docs sections Desktop / Terminal / CLI / Bugs at `/docs/<section>/<doc>` + a `/docs` overview, English, complete coverage ("WSZYSTKO"), **no screenshots — every feature documented with its exact UI location**; Bugs = known issues + workarounds + FAQ + GitHub Issues link; **one .md per doc = single source** — rendered at build AND served verbatim as a static asset; doc metadata lives in a manifest, never frontmatter (copied files stay clean prose for LLMs); Copy for AI = clipboard copy + `.md` download; generated `llms.txt` at the root; sidebar = the PO's BranchedMenu (`crs-assets/sidedocs.tsx`) ported 1:1 with Hugeicons swapped for Tabler; breadcrumbs + prev/next from manifest order; mobile = top dropdown replaces the sidebar; search = magnifier icon → command-palette modal, results under the input; docs always describe the **latest released version** and are refreshed at every release; CF Pages switches to build mode at release (Adam flips the dashboard switch). Standing reminder: **at v2.7 carve/dispatch time, update `~/.claude/skills/release-product/SKILL.md` so /release-product also refreshes the landing docs** at every release.
+**Adam accepts before it goes live.** Every push to `main` that touches `landing/` publishes it. Show him a local preview first and push only after his explicit OK.
 
-## Katalog treści WRITES (umux)
+**Today:** `landing/` is static HTML (preview: `npx serve landing`).
+
+**v2.7.0** (not built yet, see `plans/umux-v2.7.0-prd.md`): Vite + React with Creu components, native and unmodified, mono via Creu color tokens, pre-rendered at build. Main site plus a Terminal/CLI site, docs at `/docs`. No page statistics. No mention of telemetry. At release the Cloudflare Pages build settings change together with the merge.
+
+</important>
+
+<important if="you are adding dependencies or touching licences">
+
+- umux is Apache 2.0 (the PO is switching from MIT). `landing/` is GPL-3.0-or-later because Creu is GPL. Don't move Creu or landing code into the app.
+
+</important>
+
+<important if="you are writing public posts or release content (WRITES)">
 
 Content (content-update/content-launch) dla umux zapisuje do **`writes-content/` w root repo** (untracked, w `.gitignore`; wg globalnej reguły WRITES 2026-11-13; posty od launchu 2026-08-28 przez v1.8.0 siedzą tam i dalej — stara notka `~/Documents/umux/CrystalPlatforms-umux/` jest martwa: repo przeniesione 2026-11-13 do `~/Documents/projects/umux/`, stary folder `~/Documents/umux` nie istnieje). **Katalog podawać ręcznie** (2026-10-27: skrypt content-dir.sh wyprowadza slug `CrystalPlatforms--umux` z podwójnym myślnikiem z remote, tworzy duplikat i nie znajduje historii; `WRITES_CONTENT_DIR` brak w `.zshrc`). Kanały i konwencje głosu prowadzi ledger `story.md` w tym katalogu (m.in.: zero CI/testów/liczb repo w postach; linki tylko w 2. poście wątku x+bsky, devto na końcu, substack bez linków; kanały: x.md EN wątek, bsky.md EN dużo podpostów ≤300 znaków, devto.md, substack.md — LinkedIn/Facebook NIE).
+
+</important>
