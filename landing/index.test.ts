@@ -593,7 +593,7 @@ describe("umux landing page — roadmap (Issue #91, Phase 9)", () => {
         const items = [...roadmap!.querySelectorAll(".timeline-item")];
         const current = items.filter((i) => i.classList.contains("now"));
         expect(current, "exactly one roadmap entry may be current").toHaveLength(1);
-        expect(current[0]?.textContent ?? "").toMatch(/v2\.0\.1/);
+        expect(current[0]?.textContent ?? "").toMatch(/v2\.1\.0/);
     });
 
     it("lists every planned release without drowning in detail", () => {
