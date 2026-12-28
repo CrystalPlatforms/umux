@@ -101,6 +101,8 @@ import {
 } from './dragInsertion'
 import { boxes, leafIds, type LayoutNode, type Orientation, type Container } from './PaneLayout'
 import { matchShortcut, activeTagOf } from './shortcuts'
+import { effectiveBindings } from './actionRegistry'
+import { CommandPaletteDialog } from './CommandPaletteDialog'
 import {
   toggleInSelection,
   clearSelection,
@@ -1422,13 +1424,10 @@ export function WorkspaceShell() {
   const settingsPop = usePopPresence(settingsOpen)
   // The command palette (v2.2.0, #175): opened by Ctrl+Shift+P through
   // dispatchShortcut (the keyboard path's semantics — one execution
-  // story). The overlay component + its popPresence hold land with #175;
-  // until then the state flips with nothing rendering (a silent no-op,
-  // like any unmet-precondition dispatch).
+  // story). The overlay plays its exit through the same parent-held
+  // popPresence hold as the Settings dialog.
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
-  // Read by the palette overlay's render slot in #175; kept referenced so
-  // the interim commit compiles clean.
-  void commandPaletteOpen
+  const commandPalettePop = usePopPresence(commandPaletteOpen)
   // The installed app version (#107 / story 16): read ONCE through the
   // app's own version API and handed to the Settings dialog's updater row.
   // null = not resolved yet (or the API refused) — the row then renders
@@ -5600,6 +5599,23 @@ export function WorkspaceShell() {
           })}
         </div>
       </main>
+
+      {/* The command palette (v2.2.0, #175): the Ctrl+Shift+P overlay.
+          Execution goes through dispatchShortcut — the keyboard path's
+          exact semantics — and the palette closes either way; an action
+          with unmet preconditions stays the same silent no-op the keys
+          produce. */}
+      {commandPalettePop.mounted && (
+        <CommandPaletteDialog
+          closing={commandPalettePop.closing}
+          bindings={effectiveBindings(settings.shortcuts)}
+          onExecute={(id) => {
+            dispatchShortcut(id)
+            setCommandPaletteOpen(false)
+          }}
+          onClose={() => setCommandPaletteOpen(false)}
+        />
+      )}
 
       {settingsPop.mounted && (
         <SettingsDialog

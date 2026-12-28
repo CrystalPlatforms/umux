@@ -2115,6 +2115,25 @@ body.is-dragging * {
     animation: none;
   }
 
+  /* The command palette's enter/exit movement (issue 175) — the dialogs'
+     neutralization verbatim: popPresence still releases the overlay on its
+     timer, the surface simply vanishes unanimated. */
+  .command-palette-overlay {
+    animation: none;
+  }
+
+  .command-palette-overlay.is-closing {
+    animation: none;
+  }
+
+  .command-palette {
+    animation: none;
+  }
+
+  .command-palette.is-closing {
+    animation: none;
+  }
+
   .context-menu {
     animation: none;
   }
@@ -2889,4 +2908,163 @@ button.settings-footnote__path:hover {
   justify-content: flex-start;
   gap: 10px;
   padding-bottom: 14px;
+}
+
+/* ---- Command palette (v2.2.0, issue 175) ---------------------------------------
+   Centered overlay in the window's top third (the VS Code instinct): scrim
+   + card, the dialogs' enter/exit pair (overlay fade, card fade + slight
+   scale), driven by the parent's popPresence .is-closing hold. Reads ONLY
+   the bg/accent custom properties — hardcoded blues are forbidden (the
+   design-tokens rule). */
+
+.command-palette-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 12vh;
+  background: rgba(6, 8, 12, 0.62);
+  animation: overlay-enter 0.18s ease-out;
+}
+
+.command-palette-overlay.is-closing {
+  animation: overlay-exit 0.15s ease-in forwards;
+}
+
+.command-palette {
+  width: min(520px, calc(100vw - 48px));
+  max-height: 50vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+  animation: card-enter 0.16s ease-out;
+}
+
+.command-palette.is-closing {
+  animation: card-exit 0.15s ease-in forwards;
+}
+
+.command-palette-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-soft);
+  color: var(--text-dim);
+}
+
+.command-palette-search-icon {
+  display: inline-flex;
+  flex: none;
+}
+
+.command-palette-search-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.command-palette-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: var(--bg-input);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  outline: none;
+}
+
+.command-palette-input:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.command-palette-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+}
+
+.command-palette-item {
+  margin: 0;
+}
+
+.command-palette-row {
+  appearance: none;
+  border: none;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.1s ease, color 0.1s ease, transform 0.2s var(--press-ease);
+}
+
+.command-palette-row:hover {
+  background: var(--bg-sidebar-hover);
+}
+
+.command-palette-row:active {
+  transform: scale(var(--press-scale));
+}
+
+.command-palette-row.is-selected {
+  background: var(--accent-soft);
+}
+
+.command-palette-row.is-selected .command-palette-icon {
+  color: var(--accent);
+}
+
+.command-palette-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--text-dim);
+}
+
+.command-palette-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.command-palette-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.command-palette-chord {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--text-dim);
+  background: var(--bg-input);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  padding: 1px 6px;
+}
+
+.command-palette-empty {
+  margin: 0;
+  padding: 18px 12px;
+  text-align: center;
+  color: var(--text-dim);
+  font-size: var(--text-md);
 }
