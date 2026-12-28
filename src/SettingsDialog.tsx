@@ -36,7 +36,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 // #100: Tabler icons replace the hand-rolled inline SVGs (named imports,
 // tree-shaken; sizes stay with the per-context CSS rules).
-import { IconKeyboard, IconX } from '@tabler/icons-react'
+import { IconX } from '@tabler/icons-react'
 // v2.1.0 UX polish: mount-through-exit for the dialog's dropdowns and the
 // two nested modals (the `.is-closing` hold).
 import { usePopPresence } from './popPresence'
@@ -1376,9 +1376,6 @@ export function SettingsDialog({
             aria-label="Shortcuts"
             onClick={() => setView('shortcuts')}
           >
-            <span className="settings-nav-entry__glyph" aria-hidden="true">
-              <IconKeyboard />
-            </span>
             Shortcuts
           </button>
         )}
