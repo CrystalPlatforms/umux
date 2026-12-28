@@ -15,7 +15,7 @@
 //  - NOT tested here: persistence and live effect (WorkspaceShell glue).
 
 import { describe, it, expect, vi } from 'vitest'
-import { render, fireEvent, screen, act } from '@testing-library/react'
+import { render, fireEvent, screen, act, waitFor } from '@testing-library/react'
 import {
   SettingsDialog,
   formatSessionClock,
@@ -302,7 +302,7 @@ describe('SettingsDialog', () => {
     }
   })
 
-  it('reports a picked shell as defaultShell=launchCommand, verbatim, and closes (#77)', () => {
+  it('reports a picked shell as defaultShell=launchCommand, verbatim, and closes (#77)', async () => {
     const onChange = vi.fn()
     const { getByTestId } = render(
       <SettingsDialog
@@ -322,7 +322,9 @@ describe('SettingsDialog', () => {
 
     expect(onChange).toHaveBeenCalledTimes(1)
     expect(onChange).toHaveBeenCalledWith({ defaultShell: '/usr/bin/fish' })
-    expect(screen.queryByTestId('shell-picker-menu')).toBeNull()
+    // The v2.1.0 exit animation (popPresence) holds the closing menu mounted
+    // for its .is-closing window — the release is what "closes" means here.
+    await waitFor(() => expect(screen.queryByTestId('shell-picker-menu')).toBeNull())
   })
 
   it('reports the Auto pick as defaultShell=null (#77)', () => {
@@ -396,7 +398,7 @@ describe('SettingsDialog', () => {
     expect(getByTestId('shell-custom-input')).toHaveFocus()
   })
 
-  it('applies the custom entry verbatim, trimmed, and closes the dialog (#77)', () => {
+  it('applies the custom entry verbatim, trimmed, and closes the dialog (#77)', async () => {
     const onChange = vi.fn()
     const { getByTestId } = render(
       <SettingsDialog
@@ -416,10 +418,11 @@ describe('SettingsDialog', () => {
 
     expect(onChange).toHaveBeenCalledTimes(1)
     expect(onChange).toHaveBeenCalledWith({ defaultShell: 'mysh --login' })
-    expect(screen.queryByTestId('shell-custom-dialog')).toBeNull()
+    // The exit animation holds the dialog mounted for its .is-closing window.
+    await waitFor(() => expect(screen.queryByTestId('shell-custom-dialog')).toBeNull())
   })
 
-  it('an empty custom command does nothing, Cancel closes without changing (#77)', () => {
+  it('an empty custom command does nothing, Cancel closes without changing (#77)', async () => {
     const onChange = vi.fn()
     const { getByTestId } = render(
       <SettingsDialog
@@ -439,10 +442,11 @@ describe('SettingsDialog', () => {
 
     fireEvent.click(getByTestId('shell-custom-cancel'))
     expect(onChange).not.toHaveBeenCalled()
-    expect(screen.queryByTestId('shell-custom-dialog')).toBeNull()
+    // The exit animation holds the dialog mounted for its .is-closing window.
+    await waitFor(() => expect(screen.queryByTestId('shell-custom-dialog')).toBeNull())
   })
 
-  it('Escape inside the Custom dialog closes only the dialog (#77)', () => {
+  it('Escape inside the Custom dialog closes only the dialog (#77)', async () => {
     const onClose = vi.fn()
     const onChange = vi.fn()
     const { getByTestId } = render(
@@ -458,7 +462,8 @@ describe('SettingsDialog', () => {
     fireEvent.click(getByTestId('shell-custom-item'))
     fireEvent.keyDown(window, { key: 'Escape' })
 
-    expect(screen.queryByTestId('shell-custom-dialog')).toBeNull()
+    // The exit animation holds the dialog mounted for its .is-closing window.
+    await waitFor(() => expect(screen.queryByTestId('shell-custom-dialog')).toBeNull())
     expect(onChange).not.toHaveBeenCalled()
     expect(onClose).not.toHaveBeenCalled()
   })
@@ -1493,7 +1498,7 @@ describe('SettingsDialog Core Session (#114)', () => {
 
   // The macOS switch ON opens the length dialog with the default offered;
   // applying reports start with SECONDS (the CLI grammar parsed locally).
-  it('the macOS switch opens the length dialog with the default offered; applying reports start', () => {
+  it('the macOS switch opens the length dialog with the default offered; applying reports start', async () => {
     setPlatform('MacIntel')
     try {
       const handlers = sessionProps()
@@ -1505,7 +1510,8 @@ describe('SettingsDialog Core Session (#114)', () => {
       fireEvent.click(getByTestId('core-session-apply'))
       expect(handlers.onSessionStart).toHaveBeenCalledTimes(1)
       expect(handlers.onSessionStart).toHaveBeenCalledWith(7200)
-      expect(queryByTestId('core-session-dialog')).toBeNull()
+      // The exit animation holds the dialog mounted for its .is-closing window.
+      await waitFor(() => expect(queryByTestId('core-session-dialog')).toBeNull())
     } finally {
       restorePlatform()
     }
@@ -1531,19 +1537,22 @@ describe('SettingsDialog Core Session (#114)', () => {
 
   // Cancel backs out without starting anything (the one-reflex rule: Escape
   // closes ONLY the dialog).
-  it('cancel and Escape back out of the length dialog without starting a session', () => {
+  it('cancel and Escape back out of the length dialog without starting a session', async () => {
     setPlatform('MacIntel')
     try {
       const handlers = sessionProps()
       const { getByTestId, queryByTestId } = renderCoreView({ platform: 'MacIntel', handlers })
       fireEvent.click(getByTestId('toggle-core-session'))
       fireEvent.click(getByTestId('core-session-cancel'))
-      expect(queryByTestId('core-session-dialog')).toBeNull()
+      // The exit animation holds the dialog mounted for its .is-closing
+      // window — the release must land BEFORE the reopen below (the same
+      // element flips back to its enter state instead of stacking).
+      await waitFor(() => expect(queryByTestId('core-session-dialog')).toBeNull())
       expect(handlers.onSessionStart).not.toHaveBeenCalled()
 
       fireEvent.click(getByTestId('toggle-core-session'))
       fireEvent.keyDown(window, { key: 'Escape' })
-      expect(queryByTestId('core-session-dialog')).toBeNull()
+      await waitFor(() => expect(queryByTestId('core-session-dialog')).toBeNull())
       expect(handlers.onSessionStart).not.toHaveBeenCalled()
       // The Core view itself survived — Escape was the dialog's key only.
       expect(getByTestId('toggle-core-session')).toBeTruthy()
@@ -1774,5 +1783,256 @@ describe('SettingsDialog: the Desktop-Terminal row is gone (#80 moved into Impor
     expect(queryByTestId('transfer-export')).toBeNull()
     expect(queryByTestId('transfer-import')).toBeNull()
     expect(queryByTestId('transfer-status')).toBeNull()
+  })
+})
+
+// --- v2.1.0 (#139): the Accent color section ----------------------------------
+//
+// The picker is a radiogroup: the eight palette swatches, the native
+// <input type="color"> Custom entry (issue 163's uncontrolled contract —
+// reset after every pick so re-picking fires again) and Default (clears to
+// the stylesheet's blue). A pick reports the usual onChange patch; the
+// shell applies the root variables. The live preview swatch mirrors what
+// the CURRENT accent paints, on-accent ink included.
+import { COLOR_PALETTE } from './workspaces'
+import { DEFAULT_ACCENT } from './accent'
+
+describe('SettingsDialog: Accent color section (#139, v2.1.0)', () => {
+  const renderAccent = (accent: string = defaultSettings.accent) => {
+    const onChange = vi.fn()
+    const view = render(
+      <SettingsDialog
+        settings={{ ...defaultSettings, accent }}
+        onChange={onChange}
+        onClose={() => {}}
+      />,
+    )
+    // v2.1.0 PO round (#166): the picker moved OFF the main settings page
+    // onto its own screen — the entry button opens it (the view swap fully
+    // replaces the page, Storestation/Core/Livebar-style). Testids unchanged.
+    fireEvent.click(view.getByTestId('accent-open'))
+    return { ...view, onChange }
+  }
+
+  // The dedicated screen's navigation contract (the reset-open pattern):
+  // the entry button opens it, it REPLACES the settings page, Back returns.
+  it('the entry button opens the dedicated screen; Back returns to main', () => {
+    const { getByTestId, queryByTestId } = render(
+      <SettingsDialog
+        settings={defaultSettings}
+        onChange={() => {}}
+        onClose={() => {}}
+      />,
+    )
+    expect(queryByTestId('accent-section')).toBeNull()
+
+    fireEvent.click(getByTestId('accent-open'))
+
+    expect(getByTestId('settings-back')).toBeTruthy()
+    expect(getByTestId('accent-section')).toBeTruthy()
+    // The accent screen REPLACES the settings page.
+    expect(queryByTestId('toggle-notifications')).toBeNull()
+
+    fireEvent.click(getByTestId('settings-back'))
+    expect(queryByTestId('accent-section')).toBeNull()
+    expect(getByTestId('toggle-notifications')).toBeTruthy()
+  })
+
+  it('renders the section as a radiogroup with the eight palette swatches', () => {
+    const { getByTestId, getByRole } = renderAccent()
+    expect(getByTestId('accent-section')).toBeTruthy()
+    const group = getByRole('radiogroup', { name: 'Accent color' })
+    for (const c of COLOR_PALETTE) {
+      const swatch = getByTestId(`accent-${c.hex}`)
+      expect(swatch).toBeTruthy()
+      expect(swatch.getAttribute('aria-label')).toBe(`Accent ${c.name}`)
+      expect(group.contains(swatch)).toBe(true)
+    }
+  })
+
+  it('renders the Custom picker input and the Default swatch beside the palette', () => {
+    const { getByTestId } = renderAccent()
+    const custom = getByTestId('accent-custom') as HTMLInputElement
+    expect(custom.getAttribute('type')).toBe('color')
+    expect(custom.getAttribute('aria-label')).toBe('Accent Custom')
+    expect(custom.defaultValue).toBe(DEFAULT_ACCENT) // the uncontrolled seed
+    expect(getByTestId('accent-default').getAttribute('aria-label')).toBe('Accent Default')
+  })
+
+  it('the picked palette swatch mirrors settings.accent through aria-pressed', () => {
+    const { getByTestId } = renderAccent(COLOR_PALETTE[5].hex) // red
+    expect(getByTestId(`accent-${COLOR_PALETTE[5].hex}`).getAttribute('aria-pressed')).toBe('true')
+    expect(getByTestId('accent-default').getAttribute('aria-pressed')).toBe('false')
+    for (const c of COLOR_PALETTE.filter((x) => x.hex !== COLOR_PALETTE[5].hex)) {
+      expect(getByTestId(`accent-${c.hex}`).getAttribute('aria-pressed')).toBe('false')
+    }
+  })
+
+  it("a non-palette custom accent marks the Custom input picked and nothing else", () => {
+    const { getByTestId } = renderAccent('#123456')
+    const custom = getByTestId('accent-custom')
+    expect(custom.className).toContain('is-picked')
+    for (const c of COLOR_PALETTE) {
+      expect(getByTestId(`accent-${c.hex}`).getAttribute('aria-pressed')).toBe('false')
+    }
+    expect(getByTestId('accent-default').getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('the default accent marks ONLY Default picked', () => {
+    const { getByTestId } = renderAccent('default')
+    expect(getByTestId('accent-default').getAttribute('aria-pressed')).toBe('true')
+    const custom = getByTestId('accent-custom')
+    expect(custom.className).not.toContain('is-picked')
+    for (const c of COLOR_PALETTE) {
+      expect(getByTestId(`accent-${c.hex}`).getAttribute('aria-pressed')).toBe('false')
+    }
+  })
+
+  it('a palette pick reports onChange({ accent: hex })', () => {
+    const { getByTestId, onChange } = renderAccent()
+    fireEvent.click(getByTestId(`accent-${COLOR_PALETTE[1].hex}`))
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(onChange).toHaveBeenCalledWith({ accent: COLOR_PALETTE[1].hex })
+  })
+
+  it("the Default pick reports onChange({ accent: 'default' })", () => {
+    const { getByTestId, onChange } = renderAccent('#123456')
+    fireEvent.click(getByTestId('accent-default'))
+    expect(onChange).toHaveBeenCalledWith({ accent: 'default' })
+  })
+
+  it('the Custom input reports the picked hex and RESETS to the seed (re-pick fires again)', () => {
+    const { getByTestId, onChange } = renderAccent()
+    const custom = getByTestId('accent-custom') as HTMLInputElement
+    fireEvent.change(custom, { target: { value: '#336699' } })
+    expect(onChange).toHaveBeenCalledWith({ accent: '#336699' })
+    expect(custom.value).toBe(DEFAULT_ACCENT) // reset after every pick
+  })
+
+  it('the live preview paints the current accent with its on-accent ink', () => {
+    const { getByTestId, rerender } = renderAccent()
+    const preview = getByTestId('accent-preview') as HTMLElement
+    // jsdom serializes the inline style into rgb(...) components.
+    expect(preview.style.background).toBe('rgb(106, 160, 255)') // default → the stylesheet's blue
+    expect(preview.style.color).toBe('rgb(11, 16, 32)') // onAccentFor(DEFAULT_ACCENT)
+
+    rerender(
+      <SettingsDialog
+        settings={{ ...defaultSettings, accent: '#336699' }}
+        onChange={() => {}}
+        onClose={() => {}}
+      />,
+    )
+    expect(preview.style.background).toBe('rgb(51, 102, 153)')
+    // #336699 is dark → near-white ink (onAccentFor('#336699') === '#ffffff').
+    expect(preview.style.color).toBe('rgb(255, 255, 255)')
+  })
+})
+
+// --- v2.1.0 (#65): the "from herdr" import entry ------------------------------
+//
+// Beside "from cmux" under the Import dropdown, the SAME contract (reports
+// upward instead of importing inline) and the SAME Windows gating (herdr's
+// file layout is not observed there — the recorded cmux precedent). The
+// item sits BETWEEN "from cmux" and "from umux Terminal".
+
+describe('SettingsDialog: the "from herdr" import entry (#65, v2.1.0)', () => {
+  it('the item reports upward instead of importing inline', () => {
+    const onHerdrWizard = vi.fn()
+    const { getByTestId } = render(
+      <SettingsDialog
+        settings={defaultSettings}
+        onChange={() => {}}
+        onClose={() => {}}
+        onImportWizard={() => {}}
+        onHerdrWizard={onHerdrWizard}
+      />,
+    )
+    fireEvent.click(getByTestId('import-toggle'))
+    const item = getByTestId('import-herdr')
+    expect(item.textContent).toBe('from herdr')
+    fireEvent.click(item)
+    expect(onHerdrWizard).toHaveBeenCalledTimes(1)
+    // The dropdown closed itself; the wizard opens from the shell.
+    expect(getByTestId('import-toggle').getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('sits between "from cmux" and the Terminal entry in the menu order', () => {
+    const { getByTestId } = render(
+      <SettingsDialog
+        settings={defaultSettings}
+        onChange={() => {}}
+        onClose={() => {}}
+        onImportWizard={() => {}}
+        onHerdrWizard={() => {}}
+        onTransferWizard={() => {}}
+      />,
+    )
+    fireEvent.click(getByTestId('import-toggle'))
+    const menu = getByTestId('import-cmux').closest('[role="menu"]') as HTMLElement
+    const ids = Array.from(menu.querySelectorAll('[role="menuitem"]')).map(
+      (el) => el.getAttribute('data-testid'),
+    )
+    expect(ids).toEqual(['import-cmux', 'import-herdr', 'import-terminal'])
+  })
+
+  it('renders nothing herdr-shaped when no handler is wired (cmux-only builds unchanged)', () => {
+    const { getByTestId, queryByTestId } = render(
+      <SettingsDialog
+        settings={defaultSettings}
+        onChange={() => {}}
+        onClose={() => {}}
+        onImportWizard={() => {}}
+      />,
+    )
+    fireEvent.click(getByTestId('import-toggle'))
+    expect(queryByTestId('import-herdr')).toBeNull()
+    expect(getByTestId('import-cmux')).toBeTruthy() // cmux untouched
+  })
+
+  it('on Windows the item stays hidden like cmux — the same one-line gate', () => {
+    Object.defineProperty(window.navigator, 'platform', {
+      value: 'Win32',
+      configurable: true,
+    })
+    try {
+      const { getByTestId, queryByTestId } = render(
+        <SettingsDialog
+          settings={defaultSettings}
+          onChange={() => {}}
+          onClose={() => {}}
+          onImportWizard={() => {}}
+          onHerdrWizard={() => {}}
+          onTransferWizard={() => {}}
+        />,
+      )
+      fireEvent.click(getByTestId('import-toggle'))
+      expect(queryByTestId('import-herdr')).toBeNull()
+      expect(queryByTestId('import-cmux')).toBeNull()
+      expect(getByTestId('import-terminal')).toBeTruthy() // the row keeps its Terminal item
+    } finally {
+      delete (window.navigator as { platform?: string }).platform
+    }
+  })
+
+  it('on Windows a cmux+herdr-only wiring hides the whole Import button', () => {
+    Object.defineProperty(window.navigator, 'platform', {
+      value: 'Win32',
+      configurable: true,
+    })
+    try {
+      const { queryByTestId } = render(
+        <SettingsDialog
+          settings={defaultSettings}
+          onChange={() => {}}
+          onClose={() => {}}
+          onImportWizard={() => {}}
+          onHerdrWizard={() => {}}
+        />,
+      )
+      expect(queryByTestId('import-toggle')).toBeNull()
+    } finally {
+      delete (window.navigator as { platform?: string }).platform
+    }
   })
 })

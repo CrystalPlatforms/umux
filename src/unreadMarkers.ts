@@ -6,13 +6,15 @@
 // a layer above it) and adds the one thing the machine does not know: whether
 // the panel is CURRENTLY VIEWED.
 //
-// The rule (plan decision 2): unread = a panel entering `needs-attention`
-// while NOT currently viewed. "Viewed" = the user focused/activated the panel
-// or typed into it — the same signals applySignal already receives — plus
-// "is this panel the rendered active one" (the focused panel of the ACTIVE
-// tab of the ACTIVE workspace). Plain OS window focus NEVER clears a marker:
-// the model has no window-focus input at all, so a window-focus event cannot
-// change the state by construction.
+// The rule (plan decision 2, extended v2.1.0 PO round 5): unread = a panel
+// entering `needs-attention` while NOT currently viewed. "Viewed" = the user
+// focused/activated the panel or typed into it, OR the panel sits in the
+// ACTIVE tab of the ACTIVE workspace WHILE the OS window is focused — the
+// whole on-screen split counts, so a glow only ever lights on panels the
+// user is not looking at. The module stays pure: the window-focus gate lives
+// in the host's `viewed` answer (false for everything while the window is in
+// the background), so a marker still only ever moves through these
+// functions.
 //
 // A marker is runtime state — nothing persists, a restart starts clean. The
 // same unread set feeds #57 (jump-to-unread), the Agents View underline and
@@ -85,10 +87,11 @@ export function notePresenceFlip(
   return withLastSignalAt(state, panelId, now)
 }
 
-/// The user VIEWED the panel: focused/activated it, typed into it, or the
-/// panel became the rendered active one. Clears the marker — nothing else.
-/// Safe to call redundantly (the common case: the viewed panel is usually
-/// already clear).
+/// The user VIEWED the panel: focused/activated it, typed into it, the panel
+/// became the rendered active one, or its whole tab did (v2.1.0: the viewed
+/// tab clears as one — every on-screen pane is seen). Clears the marker —
+/// nothing else. Safe to call redundantly (the common case: the viewed panel
+/// is usually already clear).
 export function notePanelViewed(
   state: UnreadMarkers,
   panelId: string,

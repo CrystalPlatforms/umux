@@ -1,0 +1,49 @@
+{
+  "_note": "SYNTHETIC FIXTURE (plan decision 9). herdr's saved-session format is unofficial and undocumented (plans/umux-v2.1.0-prd.md, Assumptions); no real capture from the PO's herdr install was reachable at implementation time, so this file was SYNTHESIZED from the format notes in plans/umux-v2.1.0-plan.md (decisions 3 and 9). The `_note` key is skipped by both parsers. If a real capture ever arrives, re-cut this fixture AND herdr-plan-golden.json together — never one side alone.",
+  "version": 1,
+  "savedAt": "2026-12-01T09:00:00.000Z",
+  "workspaces": [
+    {
+      "name": "Alpha",
+      "cwd": "~/work/alpha",
+      "color": "#e14f3f",
+      "tabs": [
+        {
+          "title": "dev",
+          "panes": [
+            { "title": "shell", "cwd": "~/work/alpha" },
+            { "cwd": "~/work/alpha/server" }
+          ]
+        },
+        { "title": "logs", "cwd": "/var/log/alpha" }
+      ]
+    },
+    {
+      "name": "Beta",
+      "cwd": "~/work/beta",
+      "color": "#4ade80"
+    },
+    {
+      "name": "",
+      "cwd": "~/work/damaged"
+    },
+    {
+      "name": "Gamma",
+      "cwd": "~/work/gamma",
+      "color": "not-a-color",
+      "tabs": [
+        { "panes": [ { "title": "   ", "cwd": "~/work/gamma" } ] }
+      ]
+    }
+  ],
+  "worktrees": [
+    { "workspace": "Alpha", "branch": "feature/extract", "path": "~/work/alpha-feature" },
+    { "workspace": "Beta", "branch": "", "path": "~/work/beta-experiment" },
+    { "workspace": "Nope", "branch": "main", "path": "~/work/orphan" }
+  ],
+  "agentSessions": [
+    { "id": "s1", "workspace": "Alpha", "cli": "claude", "title": "Claude on Alpha", "cwd": "~/work/alpha" },
+    { "id": "s2", "workspace": "Beta", "cli": "codex", "title": "", "cwd": "" },
+    { "id": "s3", "workspace": "Nope", "cli": "gemini", "title": "Orphan", "cwd": "~/work/orphan" }
+  ]
+}

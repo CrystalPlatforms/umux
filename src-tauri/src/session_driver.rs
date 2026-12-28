@@ -60,6 +60,15 @@ pub trait SessionCore: Send {
     fn pty_cwd(&self, id: u32) -> Option<PathBuf>;
     /// Non-blocking poll of the child's exit code (SSH failure surfacing).
     fn pty_exit_code(&self, id: u32) -> io::Result<Option<i32>>;
+    /// The Sleep action's OS half (v2.1.0 PO round 2): freeze the panel's
+    /// processes (Unix SIGSTOP on the foreground group / Windows
+    /// NtSuspendProcess over the shell tree). `Ok(true)` = suspended at the
+    /// process level; `Ok(false)` = this backend cannot suspend (the daemon
+    /// protocol has no sleep op yet) — the UI falls back to its own freeze.
+    fn pty_suspend(&self, id: u32) -> io::Result<bool>;
+    /// Wake: undo [`SessionCore::pty_suspend`]. `Ok(true)` when the OS state
+    /// agrees the panel is running again (or never was stopped).
+    fn pty_resume(&self, id: u32) -> io::Result<bool>;
 
     // --- remote panels (SSH) ----------------------------------------------
     // SSH stays APP-side even with Storestation ON (phase 4 scope): the
@@ -168,6 +177,16 @@ impl SessionCore for InProcessDriver {
     fn pty_exit_code(&self, id: u32) -> io::Result<Option<i32>> {
         let mut pty = self.pty.lock().map_err(|e| io::Error::other(e.to_string()))?;
         pty.child_exit_code(&session_core::pty_service::PtyHandle { id })
+    }
+
+    fn pty_suspend(&self, id: u32) -> io::Result<bool> {
+        let mut pty = self.pty.lock().map_err(|e| io::Error::other(e.to_string()))?;
+        pty.suspend(&session_core::pty_service::PtyHandle { id })
+    }
+
+    fn pty_resume(&self, id: u32) -> io::Result<bool> {
+        let mut pty = self.pty.lock().map_err(|e| io::Error::other(e.to_string()))?;
+        pty.resume(&session_core::pty_service::PtyHandle { id })
     }
 
     fn ssh_open(
@@ -849,6 +868,20 @@ impl SessionCore for DaemonDriver {
             .map(|c| c as i32))
     }
 
+    // The Sleep action (v2.1.0 PO round 2): the daemon owns these sessions'
+    // processes behind its socket protocol, which has no suspend op — the
+    // app cannot freeze them from here. Report the refusal (NOT an error:
+    // the caller's Ok(false) contract) so the UI applies its own panel
+    // freeze and the Sleep action still lands everywhere.
+    fn pty_suspend(&self, _id: u32) -> io::Result<bool> {
+        Ok(false)
+    }
+
+    fn pty_resume(&self, _id: u32) -> io::Result<bool> {
+        // Symmetric no-op: a soft-slept panel has no OS state to undo.
+        Ok(true)
+    }
+
     // SSH stays APP-side even with Storestation ON (phase-4 scope): the
     // daemon never sees remote panels, so the ssh family lands on an
     // in-process engine inside this driver.
@@ -1285,6 +1318,31 @@ impl SessionCore for RouterDriver {
                 .with_daemon(|driver| driver.pty_exit_code(id))
                 .unwrap_or_else(|| Err(io::Error::other("Storestation daemon is not connected"))),
             Backend::InProcess => self.local.pty_exit_code(id),
+        }
+    }
+
+    // The Sleep action (v2.1.0 PO round 2) routes by backend like every
+    // other op: in-process panels get the real OS suspension, daemon-owned
+    // panels answer Ok(false) (no protocol op) and the UI soft-freezes
+    // those. SSH ids ride no route (never recorded in the map) — they land
+    // on the in-process engine, which refuses unknown handles as Ok(false):
+    // remote processes cannot be signalled locally, so a remote panel
+    // soft-sleeps too.
+    fn pty_suspend(&self, id: u32) -> io::Result<bool> {
+        match self.route_of(id) {
+            Backend::Daemon => self
+                .with_daemon(|driver| driver.pty_suspend(id))
+                .unwrap_or(Ok(false)),
+            Backend::InProcess => self.local.pty_suspend(id),
+        }
+    }
+
+    fn pty_resume(&self, id: u32) -> io::Result<bool> {
+        match self.route_of(id) {
+            Backend::Daemon => self
+                .with_daemon(|driver| driver.pty_resume(id))
+                .unwrap_or(Ok(true)),
+            Backend::InProcess => self.local.pty_resume(id),
         }
     }
 

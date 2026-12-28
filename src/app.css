@@ -21,6 +21,22 @@
      toggle) — dark for legibility on the bright blue. */
   --on-accent: #0b1020;
 
+  /* The Custom… swatch's rainbow wheel (#163 PO round, v2.1.0): a full
+     conic sweep of the hue range painted over the native color input's
+     swatch, so "Custom" reads as "any color", never as one more palette
+     entry. First and last stop match — no visible seam at 0°. */
+  --rainbow-swatch: conic-gradient(
+    #ff5959,
+    #ff9c40,
+    #ffd93d,
+    #6bd968,
+    #3fc1c9,
+    #4d8dff,
+    #8c6bff,
+    #d05fd0,
+    #ff5959
+  );
+
   --danger: #ff6b6b;
 
   /* Agent status dot (v0.2 Phase 2 / #26): working = pulsing amber,
@@ -41,6 +57,14 @@
   /* Press feedback (#39): button-like controls compress to this scale on
      :active; reduced motion sets it to 1 (no movement, color feedback only). */
   --press-scale: 0.97;
+
+  /* The press RETURN is a spring (issue 162, story #101's standing rule): one
+     shared overshoot bezier — on release a control springs back past rest
+     and settles, like a physical button uncompressing. Every press
+     `transform` transition references this token (retuning the feel is one
+     line in :root); reduced motion never sees movement at all
+     (--press-scale: 1). */
+  --press-ease: cubic-bezier(0.34, 1.56, 0.64, 1);
 
   /* Uniform control sizes (#39 follow-up): one token per control kind, so
      same-looking controls can never drift to different sizes. */
@@ -88,6 +112,25 @@ body {
   background: var(--bg-app);
   -webkit-font-smoothing: antialiased;
   user-select: none;
+}
+
+/* ---- Accent-owned native surfaces (v2.1.0 PO round 2, issue 166) -----------
+   The last two surfaces the WebView still painted with its OWN blue after a
+   picked accent: the text-selection highlight (rename fields, the settings
+   inputs — everything selectable) and the keyboard focus ring (:focus-visible
+   on the controls that carry no custom focus style). Both bind to the accent
+   tokens now, so a red/green/any accent owns them too and Default restores
+   the stylesheet's blue. Declared BEFORE the component rules, so the
+   recorded outline:none suppressions (the folder path, the settings nav
+   entries — the hover-is-color-only HITL rounds) keep winning where they
+   exist. */
+::selection {
+  background: var(--accent-line);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
 }
 
 /* ---- Layout shell -------------------------------------------------------- */
@@ -214,7 +257,7 @@ body {
   color: var(--on-accent);
   cursor: pointer;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
-  transition: filter 0.12s ease, transform 0.1s ease-out;
+  transition: filter 0.12s ease, transform 0.2s var(--press-ease);
 }
 
 .sidebar-expand:active {
@@ -244,7 +287,7 @@ body {
   background: transparent;
   color: var(--text-dim);
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease, transform 0.1s ease-out;
+  transition: background 0.12s ease, color 0.12s ease, transform 0.2s var(--press-ease);
 }
 
 .icon-btn:hover {
@@ -253,7 +296,13 @@ body {
 }
 
 .icon-btn:active {
-  background: var(--bg-sidebar-active);
+  /* Pressed reads on a 26px ghost button (v2.1.0 PO round 2, issue 162): the
+     hover tone and the old active tone were near-identical dark grays, so
+     the issue 162 squeeze (sub-pixel at this size) was the only feedback and
+     the top-bar presses felt dead. The wash now steps to the clearly darker
+     input-well tone — the same instant highlight + spring squeeze pair
+     every other control shows. */
+  background: var(--bg-input);
   transform: scale(var(--press-scale));
 }
 
@@ -276,7 +325,7 @@ body {
   background: transparent;
   color: var(--text-dim);
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease, transform 0.1s ease-out;
+  transition: background 0.12s ease, color 0.12s ease, transform 0.2s var(--press-ease);
 }
 
 .mute-button:hover {
@@ -285,7 +334,10 @@ body {
 }
 
 .mute-button:active {
-  background: var(--bg-sidebar-active);
+  /* Same pressed-wash step as .icon-btn (v2.1.0 PO round 2, issue 162): a clearly
+     darker tone under the issue 162 squeeze, so the bell's press reads like
+     every other control's. */
+  background: var(--bg-input);
   transform: scale(var(--press-scale));
 }
 
@@ -340,7 +392,7 @@ body {
   font-weight: 600;
   font-size: var(--text-sm);
   cursor: pointer;
-  transition: filter 0.12s ease, transform 0.1s ease-out;
+  transition: filter 0.12s ease, transform 0.2s var(--press-ease);
 }
 
 .btn-primary:active {
@@ -385,7 +437,7 @@ body {
   position: relative;
   flex: 1 1 0;
   min-width: 0;
-  transition: background 0.1s ease, color 0.1s ease;
+  transition: background 0.1s ease, color 0.1s ease, transform 0.2s var(--press-ease);
 }
 
 .view-tab:hover {
@@ -493,7 +545,7 @@ body {
   gap: 6px;
   padding: 8px 12px;
   cursor: pointer;
-  transition: background 0.1s ease, color 0.1s ease;
+  transition: background 0.1s ease, color 0.1s ease, transform 0.2s var(--press-ease);
 }
 
 .agents-header:hover {
@@ -507,6 +559,11 @@ body {
 
 .agents-header__title {
   flex: 0 0 auto;
+  /* The section headers speak in tracked caps (the docked pair — AGENTS and
+     the renameable Local — reads as one design; v2.1.0 PO round 2, 152):
+     the transform keeps the look while the labels turn dynamic (the Local
+     title is the renameable switcherLabels.local now). */
+  text-transform: uppercase;
 }
 
 .agents-header__count {
@@ -561,7 +618,7 @@ body {
   border-bottom: 1px solid transparent;
   cursor: pointer;
   text-align: left;
-  transition: background 0.1s ease, color 0.1s ease;
+  transition: background 0.1s ease, color 0.1s ease, transform 0.2s var(--press-ease);
 }
 
 .agents-row:hover {
@@ -739,7 +796,7 @@ body {
   padding: 4px 10px;
   border-radius: 999px;
   cursor: pointer;
-  transition: background 0.1s ease, color 0.1s ease;
+  transition: background 0.1s ease, color 0.1s ease, transform 0.2s var(--press-ease);
 }
 
 .livebar-pool-chip:hover {
@@ -839,22 +896,24 @@ body {
   transform: scale(var(--press-scale));
 }
 
-/* The docked Local header: the AGENTS bar's static twin heading the
-   workspace list. The base class supplies the dark field, the tracked
-   uppercase title and the padding 1:1; these overrides only strip the
-   pointer affordances — the list never collapses, so no cursor, no hover
-   wash, no press squeeze. */
-.agents-header.is-static {
-  cursor: default;
+/* The docked Local header (152, PO round 2, v2.1.0): a LIVE sibling of the
+   AGENTS bar — the base class supplies the dark field, the tracked caps
+   title, the hover wash and the spring press; nothing to strip anymore. A
+   click minimizes the Local list and the chevron mirrors the state; the
+   context menu renames the section (the switcher's Rename action, wired to
+   the same switcherLabels.local). */
+
+/* The minimized Local section (issue 152 PO round 2, v2.1.0): the Agents dock
+   takes the freed height — the dock itself stretches and, when its rows
+   body is mounted, the body flexes instead of the persisted split height
+   (the inline style steps aside in the JSX). */
+.agents-dock.is-solo {
+  flex: 1 1 auto;
 }
 
-.agents-header.is-static:hover {
-  background: var(--bg-sidebar-active);
-  color: var(--text-dim);
-}
-
-.agents-header.is-static:active {
-  transform: none;
+.agents-dock.is-solo .agents-dock-body {
+  flex: 1;
+  min-height: 0;
 }
 
 /* ---- Boot skeletons (quickupdate 2026-11-18) ------------------------------
@@ -922,7 +981,7 @@ body {
   border-radius: var(--radius-sm);
   cursor: pointer;
   color: var(--text-dim);
-  transition: background 0.1s ease, color 0.1s ease;
+  transition: background 0.1s ease, color 0.1s ease, transform 0.2s var(--press-ease);
 }
 
 .workspace-row:hover {
@@ -932,6 +991,9 @@ body {
 
 .workspace-row:active {
   background: var(--bg-sidebar-active);
+  /* Issue 162: list-like rows compress too — the instant highlight STAYS, the
+     squeeze is added on top (the merged press contract). */
+  transform: scale(var(--press-scale));
 }
 
 .workspace-row.is-active {
@@ -1038,6 +1100,43 @@ body {
 .menu-color-dot-none {
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--text-dim);
+}
+
+/* The Custom color entry's native picker (issue 163): the input itself IS
+   the dot — clicking it (or anywhere on its row) opens the OS color dialog.
+   The browser's own chrome is stripped so only the swatch shows, rounded
+   like .menu-color-dot. The swatch paints the RAINBOW wheel (issue 163 PO round,
+   v2.1.0): the conic sweep rides on top of the swatch's own background
+   (background-image always paints above background-color), so "Custom"
+   never reads as a solid palette entry in any engine. */
+.menu-color-input {
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: none;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.menu-color-input::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.menu-color-input::-webkit-color-swatch {
+  border: 1px solid var(--border-soft);
+  border-radius: 50%;
+  background-color: transparent;
+  background-image: var(--rainbow-swatch);
+}
+
+.menu-color-input::-moz-color-swatch {
+  border: 1px solid var(--border-soft);
+  border-radius: 50%;
+  background: var(--rainbow-swatch);
 }
 
 /* Tab bar color swatch (#70 / v1.5.0): same square chip as the sidebar one,
@@ -1172,6 +1271,38 @@ body.is-dragging * {
   display: flex;
   flex-direction: column;
   user-select: none;
+  /* Enter/exit (v2.1.0 UX polish): the menu grows out of its button's
+     corner (fade + slight scale/slide), the return easing riding the issue 162
+     spring token; `.is-closing` (the popPresence mount-through-exit) fades
+     it back the same way. */
+  transform-origin: top right;
+  animation: pop-enter 0.16s var(--press-ease);
+}
+
+.create-dropdown.is-closing {
+  animation: pop-exit 0.15s ease-in forwards;
+}
+
+@keyframes pop-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes pop-exit {
+  from {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.96) translateY(-3px);
+  }
 }
 
 /* The "Move to group…" picker (#49) — swaps the context menu's contents in
@@ -1316,7 +1447,7 @@ body.is-dragging * {
      off here instead of painting over the neighbouring tab or pushing the
      close button out of the box. */
   overflow: hidden;
-  transition: background 0.1s ease, color 0.1s ease;
+  transition: background 0.1s ease, color 0.1s ease, transform 0.2s var(--press-ease);
 }
 
 .tab:hover {
@@ -1326,6 +1457,8 @@ body.is-dragging * {
 
 .tab:active {
   background: var(--bg-sidebar-active);
+  /* Issue 162: compression added on top of the instant highlight. */
+  transform: scale(var(--press-scale));
 }
 
 .tab.is-active {
@@ -1407,6 +1540,9 @@ body.is-dragging * {
   color: var(--text-faint);
   cursor: pointer;
   flex-shrink: 0;
+  /* Issue 162: compression on :active; only the press transform animates — the
+     hover wash stays instant, as before. */
+  transition: transform 0.2s var(--press-ease);
 }
 
 .tab-close:hover {
@@ -1416,6 +1552,8 @@ body.is-dragging * {
 
 .tab-close:active {
   background: rgba(0, 0, 0, 0.65);
+  /* Issue 162: compression added on top of the instant highlight. */
+  transform: scale(var(--press-scale));
 }
 
 .tab-close:disabled {
@@ -1460,6 +1598,8 @@ body.is-dragging * {
 .tab-shell-dropdown {
   position: fixed;
   right: auto;
+  /* Left-anchored fixed menus grow from their button (v2.1.0 UX polish). */
+  transform-origin: top left;
 }
 
 /* Pin glyph on a pinned terminal tab (#37 follow-up) — sits before the
@@ -1584,7 +1724,10 @@ body.is-dragging * {
 .panel-surfaces .surface.is-unread {
   outline: 2px dashed var(--accent);
   outline-offset: -2px;
-  box-shadow: inset 0 0 18px rgba(106, 160, 255, 0.12);
+  /* The glow rides the token too (PO round, v2.1.0): a picked accent
+     recolors it with everything else — no hardcoded blue may outlive a
+     red/green accent. */
+  box-shadow: inset 0 0 18px var(--accent-soft);
 }
 
 .panel-surfaces .surface > :first-child {
@@ -1644,7 +1787,7 @@ body.is-dragging * {
   color: var(--text-faint);
   cursor: pointer;
   z-index: 2;
-  transition: transform 0.1s ease-out;
+  transition: transform 0.2s var(--press-ease);
 }
 
 .panel-close:active {
@@ -1714,6 +1857,20 @@ body.is-dragging * {
   }
 }
 
+/* The menu's exit (v2.1.0 UX polish): the enter's mirror — it shrinks back
+   toward the click point. popPresence holds the element mounted for the
+   animation's run, then unmounts it. */
+.context-menu.is-closing {
+  animation: menu-exit 0.15s ease-in forwards;
+}
+
+@keyframes menu-exit {
+  to {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+}
+
 .menu-item {
   display: flex;
   align-items: center;
@@ -1728,6 +1885,8 @@ body.is-dragging * {
   cursor: pointer;
   font-family: var(--font-ui);
   font-size: var(--text-sm);
+  /* Issue 162: menu items compress on :active like every other control. */
+  transition: transform 0.2s var(--press-ease);
 }
 
 .menu-item:hover {
@@ -1736,6 +1895,7 @@ body.is-dragging * {
 
 .menu-item:active {
   background: var(--bg-sidebar-active);
+  transform: scale(var(--press-scale));
 }
 
 .menu-item:disabled {
@@ -1797,7 +1957,7 @@ body.is-dragging * {
   color: var(--text-dim);
   cursor: pointer;
   border-radius: var(--radius-sm);
-  transition: transform 0.1s ease-out;
+  transition: transform 0.2s var(--press-ease);
 }
 .fallback-dismiss:active {
   transform: scale(var(--press-scale));
@@ -1959,11 +2119,38 @@ body.is-dragging * {
     animation: none;
   }
 
+  /* The exit animations too (v2.1.0 UX polish): zero movement means the
+     surfaces vanish unanimated — popPresence still releases them on its
+     timer, so nothing ever hangs on screen. */
+  .context-menu.is-closing {
+    animation: none;
+  }
+
+  .create-dropdown {
+    animation: none;
+  }
+
+  .create-dropdown.is-closing {
+    animation: none;
+  }
+
+  .tab-ports-tip.is-closing {
+    animation: none;
+  }
+
   .modal-overlay {
     animation: none;
   }
 
+  .modal-overlay.is-closing {
+    animation: none;
+  }
+
   .modal-card {
+    animation: none;
+  }
+
+  .modal-overlay.is-closing .modal-card {
     animation: none;
   }
 
@@ -2027,6 +2214,42 @@ body.is-dragging * {
   animation: card-enter 0.18s ease-out;
 }
 
+/* The modals' exit (v2.1.0 UX polish): scrim fades out, card scales back
+   down — the enter's mirror, driven by popPresence's `.is-closing` hold.
+   (Deliberately BELOW the base .modal-card rule: the descendant selector
+   would otherwise shadow the enter-animation contract in tests and
+   readers alike.) */
+.modal-overlay.is-closing {
+  animation: overlay-exit 0.15s ease-in forwards;
+}
+
+.modal-overlay.is-closing .modal-card {
+  animation: card-exit 0.15s ease-in forwards;
+}
+
+@keyframes overlay-exit {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes card-exit {
+  to {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+/* Settings dialog width (PO round, v2.1.0): the settings page reads clearly
+   wider than a confirm dialog — the clamp grows the card with the window up
+   to 640px and shrinks it proportionally on small umux windows, while the
+   min() guard keeps the 48px page gutter so it never leaves the screen. The
+   small confirm-style dialogs (session length, custom shell) keep the
+   base .modal-card width. */
+.modal-card--settings {
+  width: min(clamp(480px, 55vw, 640px), calc(100vw - 48px));
+}
+
 .modal-card__header {
   display: flex;
   align-items: center;
@@ -2053,7 +2276,7 @@ body.is-dragging * {
   -webkit-appearance: none;
   appearance: none;
   outline: none;
-  transition: transform 0.1s ease-out;
+  transition: transform 0.2s var(--press-ease);
 }
 
 .settings-nav-entry:active {
@@ -2101,6 +2324,99 @@ body.is-dragging * {
   border-bottom: none;
 }
 
+/* Accent picker (issue 139, v2.1.0): the eight palette swatches + the Custom
+   native input + Default, wrapped beside the row text; the picked swatch
+   wears a ring so the state reads at a glance. */
+.accent-picker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* The picker standing alone on the dedicated Accent screen (v2.1.0 PO
+   round, issue 166 — the section's own view, the Livebar pattern): a little
+   breathing room below the label row, matching the configurator's rhythm. */
+.accent-picker--page {
+  padding: 4px 2px 10px;
+}
+
+.accent-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.accent-swatch__fill {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+}
+
+.accent-swatch.is-picked .accent-swatch__fill {
+  box-shadow: 0 0 0 2px var(--bg-input), 0 0 0 4px var(--accent);
+}
+
+/* The Custom entry: the native color input IS the swatch (same contract as
+   the color menu's Custom dot, issue 163); the browser chrome is stripped.
+   The swatch paints the RAINBOW wheel (issue 163 PO round, v2.1.0) — the same
+   conic sweep the menu's Custom entry wears. */
+.accent-swatch--custom {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 2px;
+  background: none;
+}
+
+.accent-swatch--custom::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.accent-swatch--custom::-webkit-color-swatch {
+  border: 1px solid var(--border-soft);
+  border-radius: 50%;
+  background-color: transparent;
+  background-image: var(--rainbow-swatch);
+}
+
+.accent-swatch--custom::-moz-color-swatch {
+  border: 1px solid var(--border-soft);
+  border-radius: 50%;
+  background: var(--rainbow-swatch);
+}
+
+/* Default: a swatch with a diagonal split (the "off" gesture), like the
+   none-dot in the color menus. */
+.accent-swatch--default .accent-swatch__fill--default {
+  background: linear-gradient(
+    135deg,
+    transparent 0 44%,
+    var(--text-dim) 44% 56%,
+    transparent 56%
+  ), var(--accent);
+}
+
+/* The live preview swatch: the current accent fill with the on-accent ink. */
+.accent-swatch__preview {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  margin-left: 4px;
+}
+
 .settings-row__text {
   display: flex;
   flex-direction: column;
@@ -2144,7 +2460,7 @@ body.is-dragging * {
   background: var(--bg-input);
   cursor: pointer;
   transition: background 120ms ease, border-color 120ms ease,
-    transform 0.1s ease-out;
+    transform 0.2s var(--press-ease);
 }
 
 /* Press feedback (issue 101, spring rule): switches compress like every
@@ -2215,6 +2531,8 @@ body.is-dragging * {
 .settings-shell-dropdown {
   position: fixed;
   right: auto;
+  /* Left-anchored fixed menus grow from their button (v2.1.0 UX polish). */
+  transform-origin: top left;
   /* maxWidth arrives inline, capped to the umux window; the vertical fit is
      the component's flip logic (open above the button when there is no room
      below), never a shrink — the menu always shows at its natural size. */
@@ -2449,7 +2767,7 @@ button.settings-footnote__path:hover {
   color: var(--text);
   font-size: var(--text-sm);
   cursor: pointer;
-  transition: background 0.12s ease, transform 0.1s ease-out;
+  transition: background 0.12s ease, transform 0.2s var(--press-ease);
 }
 
 .btn-secondary:active {
@@ -2470,7 +2788,7 @@ button.settings-footnote__path:hover {
   font-weight: 600;
   font-size: var(--text-sm);
   cursor: pointer;
-  transition: filter 0.12s ease, transform 0.1s ease-out;
+  transition: filter 0.12s ease, transform 0.2s var(--press-ease);
 }
 
 .btn-danger:active {
@@ -2509,7 +2827,7 @@ button.settings-footnote__path:hover {
   font: inherit;
   color: inherit;
   cursor: pointer;
-  transition: filter 0.12s ease, transform 0.1s ease-out;
+  transition: filter 0.12s ease, transform 0.2s var(--press-ease);
 }
 
 .tab-ports-tip-port:hover {
@@ -2528,6 +2846,18 @@ button.settings-footnote__path:hover {
   to {
     opacity: 1;
     transform: scale(1);
+  }
+}
+
+/* The tooltip's exit (v2.1.0 UX polish): the enter's mirror. */
+.tab-ports-tip.is-closing {
+  animation: tab-ports-exit 0.12s ease-in forwards;
+}
+
+@keyframes tab-ports-exit {
+  to {
+    opacity: 0;
+    transform: scale(0.95);
   }
 }
 

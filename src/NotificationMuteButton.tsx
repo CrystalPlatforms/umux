@@ -10,6 +10,11 @@
 // tech; the aria-label says "Mute notifications" (action available) when currently
 // audible and "Notifications muted" (current state) when silenced.
 
+// #100: the bell is Tabler's — and the muted state renders IconBellOff
+// directly (the old CSS strike-through trick is gone; the icon itself carries
+// the state, which screen readers and the dimmed .mute-button style mirror).
+import { IconBell, IconBellOff } from '@tabler/icons-react'
+
 type Props = {
   muted: boolean
   onToggle: () => void
@@ -26,22 +31,7 @@ export function NotificationMuteButton({ muted, onToggle }: Props) {
       title={label}
       onClick={onToggle}
     >
-      {/* Bell icon. When muted it is shown struck-through (line through the
-          bell) via the .is-muted CSS modifier; the icon itself stays the same so
-          the control's identity is stable. */}
-      <svg
-        className={`mute-button__icon${muted ? ' is-muted' : ''}`}
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
-        <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
-      </svg>
+      {muted ? <IconBellOff /> : <IconBell />}
     </button>
   )
 }

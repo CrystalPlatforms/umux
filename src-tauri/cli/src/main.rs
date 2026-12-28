@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use store_core::cmux_import::{
     apply_import_plan, build_import_preview, build_preview_tree, parse_cmux_sources,
 };
+use store_core::herdr_import::{apply_herdr_import_plan, parse_herdr_sources};
 use store_core::exchange::{from_exchange, to_exchange, ExchangeKind};
 use store_core::settings_store::{serialize_settings, Settings, SettingsStore};
 use store_core::workspace_store::{
@@ -920,6 +921,23 @@ enum ImportAction {
         #[arg(long, value_name = "FILE")]
         session: Option<std::path::PathBuf>,
     },
+    /// Import from the herdr app's saved session store (read strictly
+    /// read-only) — workspaces, tabs, panes, working directories; the two
+    /// extras are opt-in; collisions suffixed ` from herdr`
+    Herdr {
+        /// Print the plan (the collision-resolved tree) and write nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Read this file instead of herdr's standard session store
+        #[arg(long, value_name = "FILE")]
+        session: Option<std::path::PathBuf>,
+        /// Also import the worktree checkouts (as layout-only tabs)
+        #[arg(long)]
+        worktrees: bool,
+        /// Also import the agent sessions (as layout-only tabs)
+        #[arg(long)]
+        agent_sessions: bool,
+    },
     /// Merge the DESKTOP store's saved state into the target store
     /// (v1.9.0 #80, the Desktop↔Terminal transfer: run with --term). MERGE,
     /// never replace — collisions suffixed ` from desk`; the source store is
@@ -1653,6 +1671,116 @@ fn run_cmux_import(
     }
 }
 
+/// herdr's session store for the CLI importer — the SAME location the app's
+/// wizard bridge reads (src-tauri/src/herdr_import.rs), kept in step BY
+/// CONVENTION (the app crate pulls in Tauri, which the CLI must not):
+/// the live `session.json` (backups like `session-previous.json` skipped)
+/// under herdr's per-OS data directory. `--session` overrides it; an absent
+/// flag falls back to the standard location. Read STRICTLY read-only
+/// (`read_to_string`); a missing or unreadable store reads as `None` — a
+/// flat import from whatever exists.
+fn herdr_source_text(session: Option<&std::path::Path>) -> Option<String> {
+    let path = match session {
+        Some(path) => Some(path.to_path_buf()),
+        None => std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(std::path::PathBuf::from)
+            .and_then(|home| herdr_session_path(&home)),
+    };
+    path.and_then(|p| std::fs::read_to_string(p).ok())
+}
+
+/// Pick the LIVE herdr session store out of herdr's data directory — the
+/// app bridge's pick, mirrored: exactly `session.json` when present,
+/// otherwise the alphabetically first `session*.json` that is not a backup.
+fn herdr_session_path(home: &std::path::Path) -> Option<std::path::PathBuf> {
+    let dir = if cfg!(target_os = "macos") {
+        home.join("Library").join("Application Support").join("herdr")
+    } else if cfg!(target_os = "windows") {
+        home.join("AppData").join("Roaming").join("herdr")
+    } else {
+        home.join(".config").join("herdr")
+    };
+    let mut candidates: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            name.starts_with("session") && name.ends_with(".json")
+        })
+        .filter(|p| {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            !name.contains("previous") && !name.contains("backup")
+        })
+        .collect();
+    candidates.sort();
+    // The live store's exact name wins over the alphabetical order.
+    let live = candidates.iter().position(|p| {
+        p.file_name().and_then(|n| n.to_str()) == Some("session.json")
+    });
+    match live {
+        Some(i) => Some(candidates.swap_remove(i)),
+        None => candidates.into_iter().next(),
+    }
+}
+
+/// The `umux workspaces import herdr` pipeline: parse → plan → apply through
+/// store_core (the cmux twin's sibling). A malformed source errors before
+/// the store is touched; `--dry-run` prints the collision-resolved preview
+/// tree (the parity golden's shape) and writes nothing. The two opt-in
+/// extras ride as parse flags (`--worktrees` / `--agent-sessions` — layout
+/// only, nothing is spawned).
+#[cfg(not(windows))]
+fn run_herdr_import(
+    target: Target,
+    session_text: Option<String>,
+    opts: store_core::herdr_import::HerdrImportOpts,
+    dry_run: bool,
+    json_mode: bool,
+) {
+    let plan = match parse_herdr_sources(session_text.as_deref(), opts) {
+        Ok(plan) => plan,
+        Err(message) => fail(
+            json_mode,
+            &ErrorObj::new(
+                codes::IO_ERROR,
+                format!("herdr import failed: {message}"),
+                vec!["check the herdr source file (--session)".into()],
+            ),
+            1,
+        ),
+    };
+    let store = workspace_store_for(target);
+    let live = store.load();
+    let mut ids = Ids::new();
+    let planned = apply_herdr_import_plan(&live, &plan, &mut || ids.next());
+    if dry_run {
+        let preview = build_import_preview(&live, &planned);
+        let tree = build_preview_tree(&preview);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&tree).expect("preview tree is always serializable")
+        );
+        return;
+    }
+    store.save(&planned).expect("save workspace store");
+    if json_mode {
+        print_doc(&json!({
+            "imported": {
+                "workspaces": plan.workspaces.len(),
+                "groups": plan.groups.len(),
+            }
+        }));
+    } else {
+        println!(
+            "Imported {} workspaces and {} groups from herdr.",
+            plan.workspaces.len(),
+            plan.groups.len()
+        );
+    }
+}
+
 /// The `umux workspaces import umux <file>` restore: the exchange document
 /// REPLACES the chosen store (the round-trip semantic). A malformed document
 /// errors naming the file, store untouched.
@@ -1743,6 +1871,13 @@ fn settings_get(settings: &Settings, key: &str) -> Option<String> {
         "switcher-label-ssh" => settings.switcher_labels.ssh.clone(),
         "livebar-enabled" => settings.livebar.enabled.to_string(),
         "livebar-segments" => settings.livebar.segments.join(","),
+        // #139 (v2.1.0): the stored hex, or "default" for the stylesheet's
+        // own blue.
+        "accent" => settings.accent.clone().unwrap_or_else(|| "default".into()),
+        // #166 (v2.1.0 PO round 3): the Background setting — the accent's
+        // twin value model, independent field: the stored hex, or "default"
+        // for the stylesheet's own surfaces.
+        "bg" => settings.bg.clone().unwrap_or_else(|| "default".into()),
         // Analytics has no key on purpose (quickupdate 2026-09-12): it is
         // always on and cannot be read or written into a kill switch.
         _ => return None,
@@ -1839,6 +1974,38 @@ fn settings_set(settings: &mut Settings, key: &str, value: &str) -> Result<(), S
         "switcher-label-ssh" => settings.switcher_labels.ssh = parse_switcher_label(value, key)?,
         "livebar-enabled" => settings.livebar.enabled = parse_bool(value)?,
         "livebar-segments" => settings.livebar.segments = parse_livebar_segments(value)?,
+        // #139 (v2.1.0): strict on SET — "default" clears to None (the
+        // stylesheet's blue), otherwise only a strict lowercase #rrggbb
+        // persists; junk is refused naming the two valid shapes. (The
+        // junk-tolerant coercion to None is the LOAD path's job.)
+        "accent" => {
+            let trimmed = value.trim();
+            if trimmed == "default" {
+                settings.accent = None;
+            } else if store_core::settings_store::is_strict_accent_hex(trimmed) {
+                settings.accent = Some(trimmed.to_string());
+            } else {
+                return Err(format!(
+                    "invalid accent \"{value}\" — use default or #rrggbb"
+                ));
+            }
+        }
+        // #166 (v2.1.0 PO round 3): strict on SET, the accent case verbatim
+        // against the INDEPENDENT bg field — "default" clears to None (the
+        // stylesheet's own surfaces), otherwise only a strict lowercase
+        // #rrggbb persists; junk is refused naming the two valid shapes.
+        "bg" => {
+            let trimmed = value.trim();
+            if trimmed == "default" {
+                settings.bg = None;
+            } else if store_core::settings_store::is_strict_accent_hex(trimmed) {
+                settings.bg = Some(trimmed.to_string());
+            } else {
+                return Err(format!(
+                    "invalid bg \"{value}\" — use default or #rrggbb"
+                ));
+            }
+        }
         _ => return Err(format!("unknown setting \"{key}\"")),
     }
     Ok(())
@@ -4660,6 +4827,37 @@ fn run_workspaces_import(target: Target, action: ImportAction, json_mode: bool) 
                 run_cmux_import(target, config_text, session_text, dry_run, json_mode);
             }
         }
+        ImportAction::Herdr {
+            dry_run,
+            session,
+            worktrees,
+            agent_sessions,
+        } => {
+            // Windows import is deliberately refused (decision #4, the cmux
+            // precedent — herdr's file layout was never observed there).
+            #[cfg(windows)]
+            {
+                let _ = (session, dry_run, worktrees, agent_sessions);
+                fail(
+                    json_mode,
+                    &ErrorObj::new(
+                        codes::IO_ERROR,
+                        "herdr import is not available on Windows.",
+                        vec!["run it on macOS/Linux, or move your workspaces with: umux workspaces import umux <file>".into()],
+                    ),
+                    1,
+                )
+            }
+            #[cfg(not(windows))]
+            {
+                let text = herdr_source_text(session.as_deref());
+                let opts = store_core::herdr_import::HerdrImportOpts {
+                    worktree_checkouts: worktrees,
+                    agent_sessions,
+                };
+                run_herdr_import(target, text, opts, dry_run, json_mode);
+            }
+        }
         ImportAction::Umux { file, dry_run } => {
             run_umux_import(target, &file, dry_run, json_mode)
         }
@@ -4791,7 +4989,7 @@ fn run_settings_set(target: Target, key: String, value: String, json_mode: bool)
                      show-tab-branch, show-tab-folders, default-shell, sidebar-width, \
                      agents-view-placement, agents-view-split-height, \
                      switcher-label-local, switcher-label-agents, switcher-label-ssh, \
-                     livebar-enabled, livebar-segments"
+                     livebar-enabled, livebar-segments, accent, bg"
                         .into(),
                 ],
             )
@@ -5767,6 +5965,7 @@ const COMMAND_TABLE: &[CmdSpec] = &[
         dry_run: false,
         notes: &[
             "cmux: imports cmux's saved files (dry-run prints the plan; not available on Windows)",
+            "herdr (v2.1.0 #65): imports herdr's saved session (dry-run prints the plan; --worktrees/--agent-sessions opt in the extras as layout-only tabs; not available on Windows)",
             "umux <file>: REPLACES the chosen store with the exchange document",
             "desk (v1.9.0 #80, with --term): MERGES the desktop store's state in, collisions suffixed \" from desk\"; the source store is never written",
             "term (v1.9.0 #80, with --desk): the reverse — the terminal store merges into the desktop store",
@@ -6083,7 +6282,7 @@ const COMMAND_TABLE: &[CmdSpec] = &[
         dry_run: false,
         notes: &[
             "three worlds (#127): app alive → the LIVE values the UI shows; offline → the chosen store (--desk/--term)",
-            "keys: notifications-enabled, agent-status-enabled, session-restore-enabled, ports-tooltip-enabled, default-launch-mode, show-tab-branch, show-tab-folders, default-shell, sidebar-width, agents-view-placement, agents-view-split-height, switcher-label-local, switcher-label-agents, switcher-label-ssh, livebar-enabled, livebar-segments",
+            "keys: notifications-enabled, agent-status-enabled, session-restore-enabled, ports-tooltip-enabled, default-launch-mode, show-tab-branch, show-tab-folders, default-shell, sidebar-width, agents-view-placement, agents-view-split-height, switcher-label-local, switcher-label-agents, switcher-label-ssh, livebar-enabled, livebar-segments, accent, bg",
             "one key prints its value; no key prints every setting as JSON; unknown key exits 1 with settingNotFound",
         ],
     },
@@ -6097,7 +6296,7 @@ const COMMAND_TABLE: &[CmdSpec] = &[
         dry_run: false,
         notes: &[
             "three worlds (#127): app alive → the SAME path the UI toggle takes (outcomes cannot diverge); offline → the chosen store (--desk/--term)",
-            "booleans are strict true/false; default-launch-mode is gui|tui; default-shell takes a shell or \"auto\"; sidebar-width and agents-view-split-height take pixels or \"auto\"; agents-view-placement is off|docked|separate; switcher-label-* take non-blank text; livebar-segments is a comma-joined list from the 9-segment pool",
+            "booleans are strict true/false; default-launch-mode is gui|tui; default-shell takes a shell or \"auto\"; sidebar-width and agents-view-split-height take pixels or \"auto\"; agents-view-placement is off|docked|separate; switcher-label-* take non-blank text; livebar-segments is a comma-joined list from the 9-segment pool; accent is default|#rrggbb; bg is default|#rrggbb",
             "unknown key exits 1 with settingNotFound, invalid value with badParams (--json mode)",
         ],
     },

@@ -95,7 +95,10 @@ const IMPORT_PALETTE: [&str; 8] = [
 /// a tie picks the earlier palette entry — deterministic, same contract as
 /// the TS `nearestPaletteColor`). Only strict `#RRGGBB` (case-insensitive)
 /// is accepted; anything else imports as NO color.
-fn map_cmux_color(raw: Option<&str>) -> Option<String> {
+///
+/// `pub(crate)`: the herdr importer (v2.1.0, plan decision 5) reuses the
+/// exact same frozen mapping — the import-time palette contract is shared.
+pub(crate) fn map_cmux_color(raw: Option<&str>) -> Option<String> {
     let raw = raw?;
     let bytes = raw.as_bytes();
     if bytes.len() != 7 || bytes[0] != b'#' {
@@ -332,7 +335,7 @@ pub fn parse_cmux_sources(
     Ok(CmuxImportPlan { workspaces, groups })
 }
 
-fn parse_json_file(text: Option<&str>, label: &str) -> Result<Option<Value>, String> {
+pub(crate) fn parse_json_file(text: Option<&str>, label: &str) -> Result<Option<Value>, String> {
     match text {
         None => Ok(None),
         Some(text) => serde_json::from_str(text)
@@ -342,7 +345,7 @@ fn parse_json_file(text: Option<&str>, label: &str) -> Result<Option<Value>, Str
 }
 
 /// The TS `typeof x === "string" && x !== ""` guard.
-fn non_empty(value: Option<&str>) -> Option<String> {
+pub(crate) fn non_empty(value: Option<&str>) -> Option<String> {
     match value {
         Some(s) if !s.is_empty() => Some(s.to_string()),
         _ => None,
@@ -351,7 +354,7 @@ fn non_empty(value: Option<&str>) -> Option<String> {
 
 /// The TS `typeof x === "string" && x.trim() !== "" ? x.trim() : null` guard:
 /// a blank-only name imports unnamed, a real name imports TRIMMED.
-fn trimmed(value: &str) -> Option<String> {
+pub(crate) fn trimmed(value: &str) -> Option<String> {
     let t = value.trim();
     if t.is_empty() { None } else { Some(t.to_string()) }
 }
@@ -360,17 +363,31 @@ fn trimmed(value: &str) -> Option<String> {
 
 /// A name that survives collision with EVERYTHING already in `existing`:
 /// `X`, then `X from cmux`, then `X from cmux 2`, `X from cmux 3`, … Nothing
-/// is ever overwritten.
+/// is ever overwritten. The cmux-flavored wrapper — every importer suffix
+/// rides [`unique_name_with_suffix`] since the herdr importer (v2.1.0, plan
+/// decision 2); this signature keeps the cmux call sites byte-identical.
 pub fn unique_name(existing: &std::collections::HashSet<&str>, base: &str) -> String {
+    unique_name_with_suffix(existing, base, "from cmux")
+}
+
+/// The generalized collision resolver: `X`, then `X <suffix>`, then
+/// `X <suffix> 2`, `X <suffix> 3`, … Nothing is ever overwritten. cmux
+/// passes `from cmux`, herdr passes `from herdr` (story #64's contract,
+/// applied per source tool).
+pub fn unique_name_with_suffix(
+    existing: &std::collections::HashSet<&str>,
+    base: &str,
+    suffix: &str,
+) -> String {
     if !existing.contains(base) {
         return base.to_string();
     }
     let mut n = 1;
     loop {
         let candidate = if n == 1 {
-            format!("{base} from cmux")
+            format!("{base} {suffix}")
         } else {
-            format!("{base} from cmux {n}")
+            format!("{base} {suffix} {n}")
         };
         if !existing.contains(candidate.as_str()) {
             return candidate;
@@ -404,6 +421,18 @@ pub fn apply_import_plan(
     plan: &CmuxImportPlan,
     gen_id: &mut dyn FnMut() -> String,
 ) -> WorkspaceData {
+    apply_import_plan_with_suffix(data, plan, "from cmux", gen_id)
+}
+
+/// [`apply_import_plan`] with the importer's own collision suffix (v2.1.0,
+/// plan decision 2): cmux keeps `from cmux` through the wrapper above; herdr
+/// passes `from herdr`. The machinery is otherwise shared as-is.
+pub fn apply_import_plan_with_suffix(
+    data: &WorkspaceData,
+    plan: &CmuxImportPlan,
+    suffix: &str,
+    gen_id: &mut dyn FnMut() -> String,
+) -> WorkspaceData {
     if plan.workspaces.is_empty() && plan.groups.is_empty() {
         return data.clone();
     }
@@ -414,7 +443,7 @@ pub fn apply_import_plan(
     for g in &plan.groups {
         let taken: std::collections::HashSet<&str> =
             next.groups.iter().map(|x| x.name.as_str()).collect();
-        let name = unique_name(&taken, &g.name);
+        let name = unique_name_with_suffix(&taken, &g.name, suffix);
         let gid = gen_id();
         next.groups.push(Group {
             id: gid.clone(),
@@ -441,7 +470,7 @@ pub fn apply_import_plan(
     for w in &plan.workspaces {
         let taken: std::collections::HashSet<&str> =
             next.workspaces.iter().map(|x| x.name.as_str()).collect();
-        let name = unique_name(&taken, &w.title);
+        let name = unique_name_with_suffix(&taken, &w.title, suffix);
         let ws_id = gen_id();
         // The seed tab (born named "Tab 1"), then one extra tab per further
         // surface — all with positional names; the surface names land after.

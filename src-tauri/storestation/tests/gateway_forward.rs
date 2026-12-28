@@ -118,7 +118,11 @@ impl ExecutorLog {
 /// A raw framed client (no helper sugar): hello, then send one request,
 /// read one control frame back. The wire-contract witness.
 struct Raw {
-    stream: umux_storestation::transport::Stream,
+    // The type `transport::connect` answers on BOTH stacks (v2.1.0 TESTY —
+    // surfaced by the Windows run, the system_actions twin): on unix the
+    // alias is the UnixStream this witness always held; on Windows the pipe
+    // CLIENT (the server-side `Stream` struct would not typecheck here).
+    stream: umux_storestation::transport::ClientStream,
     next_id: u64,
 }
 

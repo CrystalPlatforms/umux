@@ -531,7 +531,11 @@ fn contract_cli_answer_equals_raw_socket_answer_daemon_served() {
 // framing the equality contract rides on is exactly protocol v1.
 
 struct Raw {
-    stream: umux_storestation::transport::Stream,
+    // The type `transport::connect` answers on BOTH stacks (v2.1.0 TESTY —
+    // surfaced by the Windows run): on unix the alias is the UnixStream this
+    // witness always held; on Windows the pipe CLIENT (the server-side
+    // `Stream` struct would not typecheck here).
+    stream: umux_storestation::transport::ClientStream,
 }
 
 impl Raw {

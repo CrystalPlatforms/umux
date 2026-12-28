@@ -1,0 +1,68 @@
+{
+  "plan": {
+    "workspaces": [
+      {
+        "id": "herdr-0",
+        "title": "Alpha",
+        "cwd": "~/work/alpha",
+        "tabs": [
+          {
+            "name": "shell",
+            "directory": "~/work/alpha"
+          },
+          {
+            "name": "dev",
+            "directory": "~/work/alpha/server"
+          },
+          {
+            "name": "logs",
+            "directory": "/var/log/alpha"
+          }
+        ],
+        "color": "#ef4444"
+      },
+      {
+        "id": "herdr-1",
+        "title": "Beta",
+        "cwd": "~/work/beta",
+        "tabs": [
+          {
+            "name": null,
+            "directory": "~/work/beta"
+          }
+        ],
+        "color": "#4ade80"
+      },
+      {
+        "id": "herdr-3",
+        "title": "Gamma",
+        "cwd": "~/work/gamma",
+        "tabs": [
+          {
+            "name": null,
+            "directory": "~/work/gamma"
+          }
+        ],
+        "color": null
+      }
+    ],
+    "groups": []
+  },
+  "preview": [
+    {
+      "kind": "workspace",
+      "name": "Alpha from herdr",
+      "tabCount": 3
+    },
+    {
+      "kind": "workspace",
+      "name": "Beta",
+      "tabCount": 1
+    },
+    {
+      "kind": "workspace",
+      "name": "Gamma",
+      "tabCount": 1
+    }
+  ]
+}

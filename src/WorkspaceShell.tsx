@@ -13,7 +13,7 @@
 // UI glue verified by Adam on Ubuntu/Wayland; the testable core lives in
 // ./workspaces (pure state) and the Rust WorkspaceStore (persistence).
 
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { emit, listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -142,11 +142,18 @@ import { checkWhatsNew, WHATS_NEW_STORAGE_KEY, type WhatsNewCheck } from './what
 import {
   ImportWizard,
   cmuxImportSource,
+  herdrImportSource,
   type ImportWizardSource,
 } from './ImportWizardDialog'
 import { scopeWorkspaceState, type TransferSourceState } from './transferWizard'
 import type { ImportPreview, ImportPreviewGroup } from './importWizard'
 import { coerceSettings, defaultSettings, type Settings } from './settings'
+// #139 (v2.1.0): the accent setting paints the root custom properties.
+import { applyAccentVars } from './accent'
+import { applyBgVars } from './appBg'
+// v2.1.0 UX polish: mount-through-exit for the menus, dropdowns and modals
+// (the `.is-closing` hold), with the content frozen for the value-driven ones.
+import { usePopPresence, usePopShown } from './popPresence'
 import {
   detectShells,
   newTabArrowVisible,
@@ -169,214 +176,52 @@ import {
   type UpdateState,
   type UpdateResource,
 } from './updater'
+// Issue #100: every UI icon is a Tabler icon now (named imports only —
+// tree-shaking; the mapping table lives at plans/umux-v2.1.0-icon-mapping.md).
+// Sizes stay owned by the per-context CSS rules (`.icon-btn svg`, `.menu-item
+// svg`, …), which override the icons' width/height attributes; the stroke is
+// Tabler's default 2 — the same weight the hand-rolled set used.
+import {
+  IconPlus,
+  IconChevronDown,
+  IconPencil,
+  IconContrast,
+  IconMinus,
+  IconSquare,
+  IconX,
+  IconLayoutSidebarLeftCollapse,
+  IconLayoutSidebarLeftExpand,
+  IconPinned,
+  IconFolder,
+  IconFolderFilled,
+  IconFolderPlus,
+  IconLayoutColumns,
+  IconLayoutRows,
+  IconArrowsSplit2,
+  IconRefresh,
+  IconArrowsDiagonal,
+  IconArrowsDiagonalMinimize,
+  IconSettings,
+  IconMoonStars,
+} from '@tabler/icons-react'
 
-// --- Icons (inline SVG, no extra dependency) ---------------------------------
+// The Custom color entry's uncontrolled seed (issue 163): the native
+// <input type="color"> starts here and is reset to it after every pick, so
+// re-picking the node's current color always fires change (the shared toggle
+// then clears it — exactly the palette rows' "again to clear" semantics).
+const CUSTOM_COLOR_SEED = '#6aa0ff'
 
-// Icons accept an inline `style` so color markers (#69/#70 HITL round) can
-// tint the pin/folder glyphs directly — the icon BECOMES the color marker.
-type IconProps = { className?: string; style?: CSSProperties }
+/// The empty "viewed panels" set (v2.1.0 PO round 5): the window is in the
+/// background (or nothing is open), so NOTHING counts as viewed and every
+/// mark renders. A stable identity keeps the consumers' memo deps quiet.
+const EMPTY_VIEWED: ReadonlySet<string> = new Set()
 
-function PlusIcon({ className }: IconProps) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M12 5v14M5 12h14" />
-    </svg>
-  )
-}
-
-// The per-tab shell arrow (#78): the chevron that unfolds the shell dropdown
-// beside "+ New tab".
-function ChevronDownIcon({ className }: IconProps) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M6 9l6 6 6-6" />
-    </svg>
-  )
-}
-
-function PencilIcon({ className }: IconProps) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M12 20h9" />
-      <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
-    </svg>
-  )
-}
-
-// Color swatch entry (#69): a half-filled dot — the palette picker's glyph.
-function ColorIcon({ className }: IconProps) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="12" cy="12" r="9" />
-      <path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor" stroke="none" />
-    </svg>
-  )
-}
-
-function MinimizeIcon({ className }: IconProps) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-      <path d="M5 12h14" />
-    </svg>
-  )
-}
-
-function MaximizeIcon({ className }: IconProps) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="5" y="5" width="14" height="14" rx="2" />
-    </svg>
-  )
-}
-
-function CloseIcon({ className }: IconProps) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-      <path d="M6 6l12 12M18 6L6 18" />
-    </svg>
-  )
-}
-
-function SidebarCollapseIcon({ className }: IconProps) {
-  // Panel with a left rail + a left-pointing chevron (collapse to the left).
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3" y="3" width="18" height="18" rx="2" />
-      <path d="M9 3v18" />
-      <path d="m15 9-3 3 3 3" />
-    </svg>
-  )
-}
-
-function SidebarExpandIcon({ className }: IconProps) {
-  // Panel with a left rail + a right-pointing chevron (expand from the left).
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3" y="3" width="18" height="18" rx="2" />
-      <path d="M9 3v18" />
-      <path d="m13 9 3 3-3 3" />
-    </svg>
-  )
-}
-
-
-function PinIcon({ className, style }: IconProps) {
-  // Pushpin — marks a pinned workspace (#37); tints with the node's color
-  // when it is set (#69/#70 HITL round: the pin IS the color marker then).
-  return (
-    <svg className={className} style={style} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M12 17v5" />
-      <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z" />
-    </svg>
-  )
-}
-
-function FolderIcon({ className, style }: IconProps) {
-  // Folder — marks a group row (#48) and the "Move to group…" actions (#49);
-  // on a colored group (#70 HITL round) it tints with the chosen color.
-  return (
-    <svg className={className} style={style} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
-    </svg>
-  )
-}
-
-function FolderFilledIcon({ className, style }: IconProps) {
-  // Filled folder — the COLLAPSED group's glyph (#50, Adam's fix): the same
-  // folder shape, filled, so a collapsed group reads at a glance even before
-  // the `● N` badge (or the hidden children) says so. Tints like the outline
-  // folder on a colored group (#70).
-  return (
-    <svg className={className} style={style} viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
-    </svg>
-  )
-}
-
-function FolderPlusIcon({ className }: IconProps) {
-  // Folder with a plus — the "New group" action (#48).
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
-      <path d="M12 10v6M9 13h6" />
-    </svg>
-  )
-}
-
-function SplitHorizontalIcon({ className }: IconProps) {
-  // A panel split into left | right by a vertical divider.
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3" y="3" width="18" height="18" rx="2" />
-      <path d="M12 3v18" />
-    </svg>
-  )
-}
-
-function SplitVerticalIcon({ className }: IconProps) {
-  // A panel split into top / bottom by a horizontal divider.
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3" y="3" width="18" height="18" rx="2" />
-      <path d="M3 12h18" />
-    </svg>
-  )
-}
-
-function SeparateIcon({ className }: IconProps) {
-  // A split pulling apart — each terminal becomes its own tab (#121).
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="2.5" y="4" width="7" height="16" rx="1.5" />
-      <rect x="14.5" y="4" width="7" height="16" rx="1.5" />
-    </svg>
-  )
-}
-
-function RefreshIcon({ className }: IconProps) {
-  // Circular arrow — start every pane of the tab fresh (#144).
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M21 4v6h-6" />
-      <path d="M3 12a9 9 0 0 1 15.5-6.2L21 8" />
-      <path d="M3 20v-6h6" />
-      <path d="M21 12a9 9 0 0 1-15.5 6.2L3 16" />
-    </svg>
-  )
-}
-
-function ZoomIcon({ className }: IconProps) {
-  // Corners pulling apart — expand the pane to fill the tab (#40).
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M15 3h6v6" />
-      <path d="M9 21H3v-6" />
-      <path d="M21 3l-7 7" />
-      <path d="M3 21l7-7" />
-    </svg>
-  )
-}
-
-function UnzoomIcon({ className }: IconProps) {
-  // Corners folding back in — restore the previous layout (#40).
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M4 14h6v6" />
-      <path d="M20 10h-6V4" />
-      <path d="M14 10l7-7" />
-      <path d="M3 21l7-7" />
-    </svg>
-  )
-}
-
-function SettingsIcon({ className }: IconProps) {
-  // Gear — opens the Settings screen (v0.2 Phase 3 / #27).
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="12" cy="12" r="3" />
-      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
-    </svg>
-  )
+/// Render-only name truncation (PO round 4): a DISPLAYED label longer than
+/// `max` characters shows the first `max` plus an ellipsis. Storage never
+/// truncates — the name behind the label is untouched, so renames, folder
+/// lines and tooltips keep the full string.
+function truncateLabel(name: string, max: number): string {
+  return name.length > max ? `${name.slice(0, max)}…` : name
 }
 
 // --- Context menu state ------------------------------------------------------
@@ -520,9 +365,16 @@ type PanelSurfacesProps = {
   // activePanelId === p.id` here); an unread pane wears a RING. This is not
   // a status chip: chips stay on the workspace rows (#37 rule).
   isPanelUnread: (panelId: string) => boolean
+  // The Sleep action (v2.1.0 PO round 4, ref #162): the host owns the
+  // suspended set — Sleep IS Close (the same close ops remove the element),
+  // the panels' PTYs are only SUSPENDED instead of killed. This predicate is
+  // the synchronous truth the surfaces consult (see TerminalSurface's
+  // asleep): a panel that reads true at unmount was SLEPT, not closed — its
+  // PTY stays suspended in the backend, so the teardown must not close it.
+  isPanelAsleep: (panelId: string) => boolean
 }
 
-function PanelSurfaces({ workspaceId, workspaceName, tabId, layout, activePanelId, focused, firstLeafId, panels, zoomedPanelId, onToggleZoom, onResize, onResizeEnd, onClose, onFocusPanel, onPanelActivity, onPanelCompletion, onPanelViewportResize, onPanelUserInput, onPanelOpened, statuses, statusEnabled, shell, restartToken, isPanelUnread }: PanelSurfacesProps) {
+function PanelSurfaces({ workspaceId, workspaceName, tabId, layout, activePanelId, focused, firstLeafId, panels, zoomedPanelId, onToggleZoom, onResize, onResizeEnd, onClose, onFocusPanel, onPanelActivity, onPanelCompletion, onPanelViewportResize, onPanelUserInput, onPanelOpened, statuses, statusEnabled, shell, restartToken, isPanelUnread, isPanelAsleep }: PanelSurfacesProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
 
@@ -648,6 +500,12 @@ function PanelSurfaces({ workspaceId, workspaceName, tabId, layout, activePanelI
               onViewportResize={() => onPanelViewportResize(p.id)}
               onUserInput={(submitted) => onPanelUserInput(p.id, submitted)}
               onOpened={(ptyId) => onPanelOpened(p.id, ptyId, meta?.sshTarget !== undefined)}
+              // Sleep (v2.1.0 PO round 4, ref #162): a LIVE getter, not a
+              // value — the surface reads the host's suspended set at
+              // unmount time (a slept panel unmounts in the very commit that
+              // would first render it asleep, so a captured boolean would
+              // always miss) to leave its PTY suspended instead of closing it.
+              asleep={() => isPanelAsleep(p.id)}
             />
             {statusEnabled && (
               <AgentStatusIndicator status={statuses[p.id] ?? 'idle'} />
@@ -689,7 +547,7 @@ function PanelCloseButton({ onClose, short }: PanelCloseButtonProps) {
         onClose()
       }}
     >
-      <CloseIcon />
+      <IconX />
     </button>
   )
 }
@@ -762,7 +620,7 @@ function PanelZoomButton({ zoomed, short, onToggle }: PanelZoomButtonProps) {
         onToggle()
       }}
     >
-      {zoomed ? <UnzoomIcon /> : <ZoomIcon />}
+      {zoomed ? <IconArrowsDiagonalMinimize /> : <IconArrowsDiagonal />}
     </button>
   )
 }
@@ -785,12 +643,20 @@ export function WorkspaceShell() {
   // Header "+" dropdown (round 2, Adam): ONE button unfolds the choice of
   // what to create — a workspace or a group — instead of two sibling icons.
   const [createMenuOpen, setCreateMenuOpen] = useState(false)
+  // The "+" dropdown plays its exit animation through the popPresence hold
+  // (v2.1.0 UX polish).
+  const createMenuPop = usePopPresence(createMenuOpen)
   const createMenuRef = useRef<HTMLDivElement | null>(null)
   // Tab rename (#37 follow-up): which TAB is being renamed inline (double
   // click or the tab menu) and the draft name.
   const [editingTab, setEditingTab] = useState<{ wsId: string; tabId: string } | null>(null)
   const [editTabName, setEditTabName] = useState('')
   const [menu, setMenu] = useState<MenuState>(null)
+  // The context menu's popPresence hold (v2.1.0 UX polish): `menu` is already
+  // null while the exit animation plays, so the element renders the frozen
+  // last value (`menuRender`) — same content, fading out.
+  const menuPop = usePopShown<MenuState>(menu, (m) => m == null)
+  const menuRender = menuPop.shown
   // Tab fullscreen (2026-09-08): the workspace+tab whose terminal currently
   // owns the WHOLE shell — sidebar and tab bars are hidden (CSS
   // .is-tab-fullscreen), only the active panel's surface shows. ESC exits;
@@ -951,6 +817,13 @@ export function WorkspaceShell() {
   const [agentsExpanded, setAgentsExpanded] = useState(false)
   const [agentsSplitHeight, setAgentsSplitHeight] = useState<number | null>(null)
   const [resizingAgentsDock, setResizingAgentsDock] = useState(false)
+  // The Local section's minimize (#152 PO round 2, v2.1.0): with the docked
+  // split the Local header collapses the workspace list, and the Agents dock
+  // takes the freed height. RUNTIME state per the PO's "stan per sesja" —
+  // never persisted; every launch opens expanded. Gated on the placement at
+  // use (below, after the settings declaration): off/separate never collapse
+  // the list, whatever this flag says.
+  const [localCollapsed, setLocalCollapsed] = useState(false)
   const agentsDockDragRef = useRef<{ startY: number; startHeight: number } | null>(null)
   // The drag's LIVE height, read on release (same discipline as
   // sidebarLiveWidthRef — React batching must not lose the last move).
@@ -1531,6 +1404,10 @@ export function WorkspaceShell() {
   // the Settings switch are one source of truth (supersedes v0.1's
   // session-only mute).
   const [settings, setSettings] = useState<Settings>(defaultSettings)
+  // The docked-collapse gate (state declared with the docked split above):
+  // only the docked placement ever folds the Local list away.
+  const dockedLocalCollapsed =
+    settings.agentsViewPlacement === 'docked' && localCollapsed
   // #152 (PO round 4): the switcher is a "docked"/"separate"-only affordance —
   // placement "off" hides the whole nav. A placement flip can strand
   // sidebarView on 'agents' (tab clicked while "separate", then the setting
@@ -1540,6 +1417,9 @@ export function WorkspaceShell() {
     if (settings.agentsViewPlacement !== 'separate') setSidebarView('local')
   }, [settings.agentsViewPlacement])
   const [settingsOpen, setSettingsOpen] = useState(false)
+  // The Settings dialog plays its exit animation through the popPresence
+  // hold (v2.1.0 UX polish); the flag rides the `closing` prop.
+  const settingsPop = usePopPresence(settingsOpen)
   // The installed app version (#107 / story 16): read ONCE through the
   // app's own version API and handed to the Settings dialog's updater row.
   // null = not resolved yet (or the API refused) — the row then renders
@@ -1629,6 +1509,10 @@ export function WorkspaceShell() {
   // Set when a stop is requested while live sessions exist: the dialog
   // names the count, confirming proceeds, cancelling does nothing.
   const [storestationStopConfirm, setStorestationStopConfirm] = useState<number | null>(null)
+  // The stop confirmation's popPresence hold (v2.1.0 UX polish); the frozen
+  // count keeps the wording steady through the fade.
+  const stopConfirmPop = usePopShown(storestationStopConfirm, (c) => c == null)
+  const stopConfirmRender = stopConfirmPop.shown
 
   // --- umux Core (Always-On device, v1.7.5 phase 2 / #94) ---------------------
   //
@@ -1843,6 +1727,10 @@ export function WorkspaceShell() {
     key: string
     ports: number[] | null
   } | null>(null)
+  // The tooltip's popPresence hold (v2.1.0 UX polish): the last answered tip
+  // stays visible through its `.is-closing` fade.
+  const portsTipPop = usePopShown(portsTip, (t) => t == null || t.ports === null)
+  const portsTipRender = portsTipPop.shown
   const portsSeq = useRef(0)
   const portsCloseTimer = useRef<number | null>(null)
   // The live context menu element, when one is rendered — the tooltip reads
@@ -2031,6 +1919,26 @@ export function WorkspaceShell() {
     setSidebarWidth(settings.sidebarWidth)
   }, [settings.sidebarWidth])
 
+  // Accent (#139, v2.1.0): the setting paints the ROOT custom properties —
+  // --accent, --accent-soft (.14), --accent-line (.55) and the
+  // luminance-chosen --on-accent — so every accent surface follows
+  // immediately; 'default' removes the overrides and the stylesheet's blue
+  // rules again. Colored items keep precedence with no per-component work
+  // (their local custom properties outrank the root ones).
+  useEffect(() => {
+    applyAccentVars(document.documentElement.style, settings.accent)
+  }, [settings.accent])
+
+  // Background (#166, v2.1.0 PO round 3): the setting tints the WHOLE
+  // surface family (--bg-app / --bg-sidebar / hovers / wells / elevated) —
+  // a low-alpha blend toward the picked color, applied live like the
+  // accent; 'default' removes the overrides and today's dark look stands.
+  // INDEPENDENT of the accent effect above: two settings, two palettes, two
+  // effects (a bg pick never touches the accent vars and vice versa).
+  useEffect(() => {
+    applyBgVars(document.documentElement.style, settings.bg)
+  }, [settings.bg])
+
   // The docked Agents View split seeds from the same settings fetch (F5):
   // null = the CSS default height.
   useEffect(() => {
@@ -2154,6 +2062,9 @@ export function WorkspaceShell() {
   // Apply = done, straight back to the app; the imported rows in the
   // sidebar are the confirmation).
   const [wizardOpen, setWizardOpen] = useState(false)
+  // The import/export wizard plays its exit animation through the
+  // popPresence hold (v2.1.0 UX polish); the flag rides the `closing` prop.
+  const wizardPop = usePopPresence(wizardOpen)
   const readWizardSources = () =>
     invoke<{ config: string | null; session: string | null }>('read_cmux_import_sources')
   const applyWizardState = (planned: WorkspaceState) => {
@@ -2172,7 +2083,7 @@ export function WorkspaceShell() {
   // backend, which writes the TERM store (it has no live owner). A failed
   // scan, preview or export shows the wizard's failure state — never
   // silence.
-  type TransferWizardKind = 'cmux' | 'transfer-import' | 'transfer-export'
+  type TransferWizardKind = 'cmux' | 'herdr' | 'transfer-import' | 'transfer-export'
   const [wizardKind, setWizardKind] = useState<TransferWizardKind>('cmux')
 
   const transferWizardSource = (
@@ -2415,6 +2326,17 @@ export function WorkspaceShell() {
   // the Settings default on restart). A tab without a shell follows the
   // Settings default.
   const [shellMenuWsId, setShellMenuWsId] = useState<string | null>(null)
+  // The per-row shell dropdown's popPresence hold (v2.1.0 UX polish): the
+  // menus render inside the workspace map, so the hold rides an id — the
+  // closing row keeps its id (frozen) while the animation plays.
+  const shellMenuLastIdRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (shellMenuWsId != null) shellMenuLastIdRef.current = shellMenuWsId
+  }, [shellMenuWsId])
+  const shellMenuPop = usePopPresence(shellMenuWsId != null)
+  const shellMenuRenderId = shellMenuPop.mounted
+    ? (shellMenuWsId ?? shellMenuLastIdRef.current)
+    : null
   // Viewport coordinates for the open menu: the tab bar has overflow-x: auto
   // (scrollable tab lists), which CLIPS anything dropping below it — an
   // absolutely-positioned dropdown inside the bar is invisible (HITL round
@@ -3052,46 +2974,6 @@ export function WorkspaceShell() {
     setSelectedIds([])
   }
 
-  /// Close all (#53): closes every selected WORKSPACE (groups are skipped —
-  /// closing is a workspace concept). One busy check across all their local
-  /// panels; any live process opens the shared confirmation, none closes
-  /// immediately — the same ask-or-close contract the single close uses.
-  const batchCloseFromMenu = () => {
-    const ids = menuBatchIds
-    setMenu(null)
-    if (ids == null) return
-    const wsIds = ids.filter((id) =>
-      stateRef.current.workspaces.some((w) => w.id === id),
-    )
-    if (wsIds.length === 0) return
-    const locals = wsIds.flatMap((id) =>
-      panelIdsOf(stateRef.current, id)
-        .map((pid) => ptyIdsRef.current.get(pid))
-        .filter((e): e is PtyEntry => e != null && e.kind === 'local'),
-    )
-    const finish = () => {
-      setState(closeWorkspaces(stateRef.current, wsIds))
-      setSelectedIds([])
-      void snapshotAndPersist()
-    }
-    if (locals.length === 0) {
-      finish()
-      return
-    }
-    void Promise.all(
-      locals.map((e) =>
-        invoke<boolean>('pty_is_busy', { id: e.id }).catch(() => false),
-      ),
-    ).then((results) => {
-      const busyCount = results.filter(Boolean).length
-      if (busyCount === 0) {
-        finish()
-        return
-      }
-      setPendingClose({ kind: 'batch-close', workspaceIds: wsIds, busyCount })
-    })
-  }
-
   /// Delete all (#53): resolves the selection to the affected workspace set
   /// (selected groups contribute their whole subtrees) and opens ONE shared
   /// confirmation with the total count and the live-process warning. Confirm
@@ -3351,6 +3233,12 @@ export function WorkspaceShell() {
   // backend-handle map is filled by each surface's onOpened report.
   type PtyEntry = { kind: 'local' | 'ssh'; id: number }
   const ptyIdsRef = useRef<Map<string, PtyEntry>>(new Map())
+  // v2.1.0 PO round 6: bumped on every shell-open report so the viewed-set
+  // publisher (below, beside viewedPanels) re-runs — a panel split into the
+  // CURRENTLY viewed tab gains its backend handle AFTER the layout leaf
+  // exists, and the published handle list must catch up or a completion
+  // landing in the brand-new panel would still ping.
+  const [viewedPubTick, setViewedPubTick] = useState(0)
   // Trailing debounce so a burst of openings (boot with several tabs, a split)
   // collapses into ONE snapshot — event-driven (fires on shells REPORTING
   // open), never a poll. This is also what makes branch labels (#41) appear
@@ -3360,6 +3248,10 @@ export function WorkspaceShell() {
   const notePanelOpened = useCallback(
     (panelId: string, ptyId: number, remote: boolean) => {
       ptyIdsRef.current.set(panelId, { kind: remote ? 'ssh' : 'local', id: ptyId })
+      // v2.1.0 PO round 6: the handle map just moved — republish the viewed
+      // set so a panel opened into the viewed tab is covered from its first
+      // byte (the publisher reads this map; the layout alone can't see it).
+      setViewedPubTick((t) => t + 1)
       if (openSnapshotTimer.current != null) {
         window.clearTimeout(openSnapshotTimer.current)
       }
@@ -3371,6 +3263,81 @@ export function WorkspaceShell() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   )
+
+  // --- Sleep (v2.1.0 PO round 4, ref #162): Sleep IS Close --------------------
+  //
+  // Sleep runs the EXACT close path — closeTab / closeTabs / closeWorkspace —
+  // so the element (tab / selection / workspace) vanishes from its bar, the
+  // sidebar and the view precisely the way a Close leaves it: same removal,
+  // same activation walk, same persistence, nothing left to click. The ONE
+  // difference lives underneath: the panels' PTYs are SUSPENDED first
+  // (pty_suspend — in-process sessions freeze at the OS level; backends that
+  // cannot suspend answer false and simply keep running) and the surfaces'
+  // teardown is told NOT to close them (suspendedPanelsRef below), so the
+  // processes stay asleep in the background instead of dying. No marker, no
+  // chip, no placeholder, no Wake entry anywhere — a slept element is
+  // indistinguishable from a closed one. RUNTIME state: a relaunch starts
+  // from the persisted (close-shaped) tree.
+  const suspendedPanelsRef = useRef<Set<string>>(new Set())
+  /// Suspend the panels' PTYs SYNCHRONOUSLY (the ref mark must land before
+  /// the close op's re-render unmounts the surfaces) and fire the backend
+  /// calls detached. A failed call changes nothing visible — the element is
+  /// gone either way, exactly like a Close whose kill failed silently.
+  const suspendPanels = useCallback((panelIds: string[]) => {
+    for (const pid of panelIds) {
+      const entry = ptyIdsRef.current.get(pid)
+      if (entry == null) continue
+      suspendedPanelsRef.current.add(pid)
+      void invoke<boolean>('pty_suspend', { id: entry.id }).catch(() => {})
+    }
+  }, [])
+  /// Sleep the selected TABS (the batch tab menu): suspend every selected
+  /// tab's panels, then the SAME closeTabs the Close selected entry runs —
+  /// per-tab guards intact ("a workspace keeps at least one tab"), selection
+  /// cleared like the batch close clears it.
+  const sleepTabsFromMenu = (workspaceId: string, tabIds: string[]) => {
+    setMenu(null)
+    const ws = stateRef.current.workspaces.find((w) => w.id === workspaceId)
+    if (ws == null) return
+    const live = tabIds.filter((tid) => ws.tabs?.some((t) => t.id === tid))
+    if (live.length === 0) return
+    suspendPanels(
+      live.flatMap((tid) => {
+        const tab = ws.tabs?.find((t) => t.id === tid)
+        return tab == null ? [] : leafIds(tab.layout)
+      }),
+    )
+    persist(closeTabs(stateRef.current, workspaceId, live))
+    setTabSelection(null)
+    void snapshotAndPersist()
+  }
+  /// Sleep ONE workspace (the single workspace menu): suspend its panels,
+  /// then the SAME closeWorkspace the batch close runs per member — the
+  /// panels leave the view, activation hands to a sibling, the row closes
+  /// exactly like a closed workspace's row.
+  const sleepWorkspaceFromMenu = (workspaceId: string) => {
+    setMenu(null)
+    suspendPanels(panelIdsOf(stateRef.current, workspaceId))
+    setState(closeWorkspaces(stateRef.current, [workspaceId]))
+    void snapshotAndPersist()
+  }
+  /// Sleep the multi-selection (the batch menu): the selected WORKSPACES —
+  /// groups contribute nothing (sleeping is a workspace concept, the batch
+  /// close's own rule). Suspend, then the SAME closeWorkspaces the old Close
+  /// all ran, selection cleared like it cleared.
+  const sleepBatchFromMenu = (ids: string[]) => {
+    setMenu(null)
+    const sleepingIds = ids.filter((id) =>
+      stateRef.current.workspaces.some((w) => w.id === id),
+    )
+    if (sleepingIds.length === 0) return
+    suspendPanels(
+      sleepingIds.flatMap((id) => panelIdsOf(stateRef.current, id)),
+    )
+    setState(closeWorkspaces(stateRef.current, sleepingIds))
+    setSelectedIds([])
+    void snapshotAndPersist()
+  }
 
   // A close waiting on the user's confirmation (null = none pending).
   // Rendered by CloseConfirmDialog.
@@ -3385,6 +3352,11 @@ export function WorkspaceShell() {
     | { kind: 'batch-tab-close'; workspaceId: string; tabIds: string[]; busyCount: number }
     | null
   const [pendingClose, setPendingClose] = useState<PendingClose>(null)
+  // The shared confirm dialogs play their exit animations through the
+  // popPresence holds (v2.1.0 UX polish); the frozen values keep the titles
+  // and messages stable through the fade.
+  const pendingClosePop = usePopShown<PendingClose>(pendingClose, (p) => p == null)
+  const pendingCloseShown = pendingClosePop.shown
 
   /// Perform the actual per-panel close (post-confirmation or idle shortcut).
   const doClosePanel = (id: string, panelId: string) => {
@@ -3528,6 +3500,8 @@ export function WorkspaceShell() {
   const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(
     null,
   )
+  const pendingDeletePop = usePopShown(pendingDelete, (p) => p == null)
+  const pendingDeleteShown = pendingDeletePop.shown
   const confirmPendingDelete = () => {
     const pd = pendingDelete
     setPendingDelete(null)
@@ -3544,6 +3518,8 @@ export function WorkspaceShell() {
     workspaceCount: number
     busyCount: number
   } | null>(null)
+  const pendingDeleteGroupPop = usePopShown(pendingDeleteGroup, (p) => p == null)
+  const pendingDeleteGroupShown = pendingDeleteGroupPop.shown
 
   // A BATCH delete waiting on the same shared confirmation (#53): the whole
   // selection's ids, the total affected workspace count (subtrees deduped)
@@ -3553,6 +3529,8 @@ export function WorkspaceShell() {
     workspaceCount: number
     busyCount: number
   } | null>(null)
+  const pendingBatchDeletePop = usePopShown(pendingBatchDelete, (p) => p == null)
+  const pendingBatchDeleteShown = pendingBatchDeletePop.shown
 
   // Dragging a divider (story 18) updates state live (cheap, in-memory) while
   // the final ratio is persisted once, on pointer-up — one config write per
@@ -3587,11 +3565,31 @@ export function WorkspaceShell() {
   // The pure model in unreadMarkers.ts, fed by the SAME signals the machines
   // consume: status transitions (already diffed — per-chunk calls never
   // reach the state update), real presence flips, and the "viewed" inputs
-  // (focus / typing / activation). Window focus is not an input anywhere —
-  // an alt-tab can never clear a marker (PRD assumption).
+  // (focus / typing / activation / the viewed tab).
+  // v2.1.0 PO round 5: the OS window focus IS a viewed input now — a glow may
+  // only light on panels the user is NOT looking at, and looking at a tab
+  // requires the window to be on top. An alt-tab away marks everything
+  // (exactly the pre-round behavior); coming back re-enters "viewed".
   const [unread, setUnread] = useState<UnreadMarkers>(initialUnreadMarkers)
   const unreadRef = useRef(unread)
   unreadRef.current = unread
+  // Whether the umux window holds the OS focus (tauri://focus, tauri://blur).
+  // True at boot — the window that just launched is on top; a first event
+  // corrects us if it was not. The ref mirrors the state for the mark-time
+  // read inside applySignal (which must not re-subscribe per render).
+  const [windowFocused, setWindowFocused] = useState(true)
+  const windowFocusedRef = useRef(windowFocused)
+  windowFocusedRef.current = windowFocused
+  useEffect(() => {
+    let disposed = false
+    const unlistenP = getCurrentWindow().onFocusChanged(({ payload }) => {
+      if (!disposed) setWindowFocused(payload)
+    })
+    return () => {
+      disposed = true
+      void unlistenP.then((fn) => fn())
+    }
+  }, [])
   // Presence (model v2), kept as a NAME map for the Agents View (#128,
   // v2.0.0): panelId -> the known AI CLI's canonical name. The machines only
   // ever see the boolean (applySignal 'presence'); the NAME lands here from
@@ -3600,14 +3598,20 @@ export function WorkspaceShell() {
   const [presence, setPresence] = useState<Record<string, string>>({})
   const presenceRef = useRef(presence)
   presenceRef.current = presence
-  // "Currently viewed" = the focused panel of the ACTIVE tab of the ACTIVE
-  // workspace — the panel that visibly owns the keyboard (activePanelOf's
-  // first-panel fallback covers the boot state). Only this panel may never
-  // carry a marker; background tabs / other workspaces are unviewed no
-  // matter what the OS window is doing.
+  // "Currently viewed" (v2.1.0 PO round 5) = the OS window is focused AND the
+  // panel belongs to the ACTIVE tab of the ACTIVE workspace — the whole
+  // on-screen split counts (which pane owns the keyboard is irrelevant: a
+  // completion landing in a side-by-side pane is as seen as one landing in
+  // the focused pane). Background tabs / other workspaces stay unviewed, and
+  // an UNFOCUSED window means nothing is viewed — marks accrue exactly as
+  // they did whenever the user was not looking.
   const isViewedPanel = useCallback((panelId: string): boolean => {
+    if (!windowFocusedRef.current) return false
     const s = stateRef.current
-    return s.activeId != null && activePanelOf(s, s.activeId) === panelId
+    if (s.activeId == null) return false
+    const tab = activeTabOf(s, s.activeId)
+    if (tab == null) return false
+    return leafIds(tab.layout).includes(panelId)
   }, [])
   const applySignal = useCallback(
     (
@@ -3813,17 +3817,60 @@ export function WorkspaceShell() {
     }
   }, [state.activeId, applySignal])
 
-  // Viewing clears markers (#56): whenever the rendered active panel changes
-  // — workspace switch, tab switch, panel focus — the panel that BECAME the
-  // viewed one drops its marker. This is the structural twin of the explicit
-  // focus/input clears in applySignal: it also covers activations that fire
-  // no per-panel signal, and is idempotent for the unchanged case.
+  // Viewing clears markers (#56; v2.1.0 PO round 5): whenever the viewed tab
+  // changes — workspace switch, tab switch, panel focus — or the window
+  // REGAINS focus, EVERY panel of the tab that became the viewed one drops
+  // its marker: the whole on-screen split is seen at once, not just the
+  // keyboard owner. This is the structural twin of the explicit focus/input
+  // clears in applySignal: it also covers activations that fire no per-panel
+  // signal, and is idempotent for the unchanged case (notePanelViewed returns
+  // the same record when nothing is marked).
   const viewedPanelId =
     state.activeId != null ? activePanelOf(state, state.activeId) : null
+  // The set behind every RENDERED unread answer (v2.1.0 PO round 5): the
+  // leaves of the active tab of the active workspace while the window is
+  // focused, empty otherwise. Single source for the pane ring, tab badge,
+  // sidebar badge, Agents View rows and the Livebar.
+  const viewedPanels = useMemo<ReadonlySet<string>>(() => {
+    if (!windowFocused || state.activeId == null) return EMPTY_VIEWED
+    const tab = activeTabOf(state, state.activeId)
+    if (tab == null) return EMPTY_VIEWED
+    return new Set(leafIds(tab.layout))
+  }, [windowFocused, state])
+  // The ref mirror for read-at-event-time consumers (the waiting-ping gate in
+  // the tick loop — same pattern as unreadRef/windowFocusedRef).
+  const viewedPanelsRef = useRef(viewedPanels)
+  viewedPanelsRef.current = viewedPanels
+  // v2.1.0 PO round 6 — "Wycisz tylko oglądany panel": the desktop-notification
+  // send decision lives in the backend's poster threads, which know only
+  // backend handle ids — never which tab is on screen. This publishes the
+  // viewed set (the SAME viewedPanels every unread badge reads — 377e9d0's
+  // rule, not a second definition) as handle ids. Empty lists — an
+  // unfocused/minimized window, nothing open — suppress nothing, so
+  // background completions always fire. Local and SSH ids are disjoint id
+  // spaces (SshManager mints its own), so they travel as two lists.
+  // `viewedPubTick` covers the split-into-the-viewed-tab race: the handle
+  // lands after the layout leaf, and notePanelOpened bumps it.
   useEffect(() => {
-    if (viewedPanelId == null) return
-    setUnread((m) => notePanelViewed(m, viewedPanelId))
-  }, [viewedPanelId])
+    const local: number[] = []
+    const remote: number[] = []
+    for (const pid of viewedPanels) {
+      const entry = ptyIdsRef.current.get(pid)
+      if (entry != null) (entry.kind === 'ssh' ? remote : local).push(entry.id)
+    }
+    void invoke('set_viewed_panels', { localIds: local, remoteIds: remote }).catch(() => {})
+  }, [viewedPanels, viewedPubTick])
+  useEffect(() => {
+    if (!windowFocused || viewedPanelId == null) return
+    const s = stateRef.current
+    const tab = s.activeId != null ? activeTabOf(s, s.activeId) : null
+    if (tab == null) return
+    setUnread((m) => {
+      let next = m
+      for (const pid of leafIds(tab.layout)) next = notePanelViewed(next, pid)
+      return next
+    })
+  }, [windowFocused, viewedPanelId])
 
   // --- Agents View data model (#128, v2.0.0 / plan F3) -----------------------
   //
@@ -3846,13 +3893,14 @@ export function WorkspaceShell() {
           lastSignalAt: unreadRef.current.lastSignalAt,
           unread: unreadRef.current,
           viewedPanelId,
+          viewedPanels,
           sessionRestoreEnabled: settingsRef.current.sessionRestoreEnabled,
         },
         performance.now(),
       ),
     )
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, statuses, presence, unread, viewedPanelId, settings.sessionRestoreEnabled])
+  }, [state, statuses, presence, unread, viewedPanelId, viewedPanels, settings.sessionRestoreEnabled])
   // Rows spanning more than one workspace show WHICH workspace each row
   // sits in (F5's rendering rule); a single-workspace set drops the column.
   const agentsSpanWorkspaces =
@@ -3917,6 +3965,10 @@ export function WorkspaceShell() {
     void emit('livebar_rows', {
       rows,
       segments: settingsRef.current.livebar.segments,
+      // The global accent rides every push (v2.1.0 PO round, #166): the
+      // livebar page paints --accent from it, so a picked accent recolors
+      // the panel too — no hardcoded blue outlives a red/green accent.
+      accent: settingsRef.current.accent,
     })
   }, [livebarOnMac])
   useEffect(() => {
@@ -3924,7 +3976,7 @@ export function WorkspaceShell() {
     pushLivebarRows()
     const timer = window.setInterval(pushLivebarRows, 2000)
     return () => window.clearInterval(timer)
-  }, [settings.livebar.enabled, settings.livebar.segments, agentsView, pushLivebarRows])
+  }, [settings.livebar.enabled, settings.livebar.segments, settings.accent, agentsView, pushLivebarRows])
 
   // The tray menu / livebar row click (B2's `livebar_menu_click`): an agent
   // item OPENS the main window first (show + focus — the window may be
@@ -4016,7 +4068,14 @@ export function WorkspaceShell() {
             const ws = stateRef.current
             const origin = panelOriginOf(ws, panelId)
             const loc = panelLocationOf(ws, panelId)
-            if (origin != null && loc != null) {
+            // v2.1.0 PO round 6: the waiting ping is a desktop notification
+            // about ONE panel, so the same "looking at it" rule gates it: a
+            // panel of the viewed tab (focused window) fires no banner — the
+            // user is staring at the very state the ping would announce. An
+            // unfocused window's EMPTY viewed set never gates, so background
+            // panels always ping (the completion path's backend gate applies
+            // the identical rule via the published handle ids).
+            if (origin != null && loc != null && !viewedPanelsRef.current.has(panelId)) {
               // The banner carries WHERE it came from: labels for the body,
               // ids for click-to-navigate (#76 follow-up).
               void invoke('notify_panel_needs_input', {
@@ -4181,7 +4240,7 @@ export function WorkspaceShell() {
           title="Expand sidebar"
           onClick={() => setCollapsed(false)}
         >
-          <SidebarExpandIcon />
+          <IconLayoutSidebarLeftExpand />
         </button>
       )}
       {/* #39: the sidebar is ALWAYS mounted — collapsing animates its width to
@@ -4250,7 +4309,7 @@ export function WorkspaceShell() {
                 title="Settings"
                 onClick={() => setSettingsOpen(true)}
               >
-                <SettingsIcon />
+                <IconSettings />
               </button>
               {/* ONE create button (round 2, Adam): the "+" unfolds a small
                   dropdown offering workspace or group — same inline-field
@@ -4262,10 +4321,13 @@ export function WorkspaceShell() {
                   title="Add workspace or group"
                   onClick={() => setCreateMenuOpen((o) => !o)}
                 >
-                  <PlusIcon />
+                  <IconPlus />
                 </button>
-                {createMenuOpen && (
-                  <div className="create-dropdown" role="menu">
+                {createMenuPop.mounted && (
+                  <div
+                    className={`create-dropdown${createMenuPop.closing ? ' is-closing' : ''}`}
+                    role="menu"
+                  >
                     <button
                       className="menu-item"
                       role="menuitem"
@@ -4274,7 +4336,7 @@ export function WorkspaceShell() {
                         startCreate()
                       }}
                     >
-                      <PlusIcon />
+                      <IconPlus />
                       New workspace
                     </button>
                     <button
@@ -4285,7 +4347,7 @@ export function WorkspaceShell() {
                         startCreateGroup()
                       }}
                     >
-                      <FolderPlusIcon />
+                      <IconFolderPlus />
                       New group
                     </button>
                   </div>
@@ -4297,7 +4359,7 @@ export function WorkspaceShell() {
                 title="Collapse sidebar"
                 onClick={() => setCollapsed(true)}
               >
-                <SidebarCollapseIcon />
+                <IconLayoutSidebarLeftCollapse />
               </button>
             </div>
           </div>
@@ -4306,13 +4368,15 @@ export function WorkspaceShell() {
             list, below the app chrome. #152 (PO round 4): the switcher is an
             OPT-IN affordance — placement "off" (the default) renders NOTHING
             here, not even the [Local] tab: the sidebar is byte-identical to
-            the pre-v2.0.0 app. "docked" shows [Local] alone (the agents view
-            lives below the list), "separate" adds the [Agents] tab (#135).
-            No SSH tab: the PO removed the coming-soon placeholder
-            (2026-12-14) — v2.5.0 slots its tab in without touching the
-            switcher again. Every label renames in place (double-click /
-            context menu) and persists through B1's switcherLabels. */}
-        {settings.agentsViewPlacement !== 'off' && (
+            the pre-v2.0.0 app. #152 (PO round 2, v2.1.0): "docked" renders
+            NOTHING here either — the split's top tab is gone, the Local
+            section speaks through its own header below (collapse + rename),
+            so only "separate" mounts the nav, with both tabs. No SSH tab:
+            the PO removed the coming-soon placeholder (2026-12-14) — v2.5.0
+            slots its tab in without touching the switcher again. Every label
+            renames in place (double-click / context menu) and persists
+            through B1's switcherLabels. */}
+        {settings.agentsViewPlacement === 'separate' && (
           <nav
             className="view-switcher"
             aria-label="Sidebar views"
@@ -4374,7 +4438,10 @@ export function WorkspaceShell() {
 
         {sidebarView === 'local' && (
           <>
-        {creatingKind != null && (
+        {/* The creation form is the Local section's content too — a minimized
+            section keeps it folded (the draft survives; expanding returns
+            it). #152 PO round 2, v2.1.0. */}
+        {creatingKind != null && !dockedLocalCollapsed && (
           <div className="create-form">
             <input
               className="text-input"
@@ -4399,28 +4466,75 @@ export function WorkspaceShell() {
               title="Cancel"
               onClick={cancelCreate}
             >
-              <CloseIcon />
+              <IconX />
             </button>
           </div>
         )}
 
         {/* #152 (PO HITL fix): with the docked split, the Local section wears
             the Agents section's design — the same dark header bar opens it.
-            Reusing the .agents-header classes keeps the two headers 1:1 by
-            construction; the is-static modifier drops the pointer
-            affordances (Local's list never collapses, so no chevron and no
-            press). Title only — the count/chevron pair reads "running
-            agents" and stays Agents-only. Placement off/separate never
-            mounts this, keeping their sidebar byte-identical. */}
-        {settings.agentsViewPlacement === 'docked' && (
-          <div className="agents-header is-static" data-testid="local-header">
-            <span className="agents-header__title">LOCAL</span>
-          </div>
-        )}
+            #152 (PO round 2, v2.1.0): the header is now the section's LIVE
+            affordance — a click MINIMIZES the workspace list (per-session
+            state, the dock takes the freed height) and the context menu
+            (right-click / Ctrl+click) or a double-click renames the section
+            through the SAME switcherLabels.local the switcher tabs rename
+            (the docked placement has no top tab anymore, so this header IS
+            the label's entry point). The chevron mirrors the Agents
+            header's language (is-open = expanded). Placement off/separate
+            never mounts this, keeping their sidebar byte-identical. */}
+        {settings.agentsViewPlacement === 'docked' &&
+          (editingSwitcher === 'local' ? (
+            <div className="agents-header" data-testid="local-header">
+              <input
+                className="text-input switcher-rename"
+                aria-label={`Rename ${settings.switcherLabels.local} section`}
+                autoFocus
+                value={editSwitcherLabel}
+                onChange={(e) => setEditSwitcherLabel(e.target.value)}
+                onClick={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') commitSwitcherRename('local')
+                  if (e.key === 'Escape') {
+                    setEditingSwitcher(null)
+                    setEditSwitcherLabel('')
+                  }
+                }}
+                onBlur={() => commitSwitcherRename('local')}
+              />
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="agents-header"
+              data-testid="local-header"
+              aria-expanded={!dockedLocalCollapsed}
+              onClick={() => setLocalCollapsed((v) => !v)}
+              onDoubleClick={(e) => {
+                e.stopPropagation()
+                startSwitcherRename('local')
+              }}
+              onContextMenu={(e) => openSwitcherMenu(e, 'local')}
+              onMouseDown={(e) => {
+                if (isMenuPress(e)) openSwitcherMenu(e, 'local')
+              }}
+            >
+              <span className="agents-header__title">
+                {truncateLabel(settings.switcherLabels.local, 22)}
+              </span>
+              <IconChevronDown
+                className={`agents-header__chevron${dockedLocalCollapsed ? '' : ' is-open'}`}
+              />
+            </button>
+          ))}
         {/* position: relative (CSS) — the live drag line anchors here. */}
         {/* #152: under the docked split the list itself picks up the
             is-agents-styled field — the Agents rows' spacing and type ramp
-            (see app.css) — while every row keeps its own structure. */}
+            (see app.css) — while every row keeps its own structure.
+            #152 (PO round 2, v2.1.0): the Local header's minimize unmounts
+            the list (the same unmounted state the separate view already
+            exercises); the dock takes the freed height below. */}
+        {!dockedLocalCollapsed && (
         <ul
           className={`workspace-list${
             settings.agentsViewPlacement === 'docked' ? ' is-agents-styled' : ''
@@ -4513,7 +4627,7 @@ export function WorkspaceShell() {
                     {/* #52 (Adam's fix): the pin glyph comes BEFORE the
                         folder — a pinned group reads as "pinned, then what
                         kind of node" left to right. */}
-                    {entry.group.pinned === true && <PinIcon className="row-pin" />}
+                    {entry.group.pinned === true && <IconPinned className="row-pin" />}
                     {/* The folder state doubles as the collapse indicator
                         (#50, Adam's fix): FILLED when the group is collapsed,
                         outline when expanded — same shape, one glance. */}
@@ -4521,7 +4635,7 @@ export function WorkspaceShell() {
                         whole color marker — tinted with the chosen color,
                         no square, no edge. */}
                     {entry.group.collapsed === true ? (
-                      <FolderFilledIcon
+                      <IconFolderFilled
                         className="row-folder"
                         style={
                           entry.group.color != null
@@ -4530,7 +4644,7 @@ export function WorkspaceShell() {
                         }
                       />
                     ) : (
-                      <FolderIcon
+                      <IconFolder
                         className="row-folder"
                         style={
                           entry.group.color != null
@@ -4575,7 +4689,7 @@ export function WorkspaceShell() {
                           requestDeleteGroup(entry.group.id)
                         }}
                       >
-                        <CloseIcon />
+                        <IconX />
                       </button>
                     </div>
                   </>
@@ -4701,7 +4815,7 @@ export function WorkspaceShell() {
                             marker — tinted, NO square; the square only shows
                             on an UNPINNED colored workspace. */}
                         {entry.workspace.pinned === true && (
-                          <PinIcon
+                          <IconPinned
                             className="row-pin"
                             style={
                               entry.workspace.color != null
@@ -4725,7 +4839,7 @@ export function WorkspaceShell() {
                             render from. A badge, NOT a status chip: chips
                             keep their own block below. */}
                         {panelIdsOf(state, entry.workspace.id).some((pid) =>
-                          unreadVisible(unread, pid, statuses[pid], viewedPanelId === pid),
+                          unreadVisible(unread, pid, statuses[pid], viewedPanels.has(pid)),
                         ) && (
                           <span
                             className="row-unread-badge"
@@ -4889,7 +5003,7 @@ export function WorkspaceShell() {
                           })
                         }}
                       >
-                        <CloseIcon />
+                        <IconX />
                       </button>
                     </div>
                   </>
@@ -4910,6 +5024,7 @@ export function WorkspaceShell() {
             />
           )}
         </ul>
+        )}
         {/* Docked Agents View (#128/#129/#135, v2.0.0 / plan F5): a section
             at the bottom of the Local view. NO placement off — this whole
             block only mounts when the setting says docked, so the default
@@ -4917,10 +5032,15 @@ export function WorkspaceShell() {
             by default; its chevron (+count) appears only while agents RUN,
             and an empty section is just the header line — no EmptyState
             anywhere. The top edge is the vertical drag-resizable split; its
-            height persists through agentsViewSplitHeight. */}
+            height persists through agentsViewSplitHeight. #152 (PO round 2,
+            v2.1.0): with the Local section minimized the dock grows to fill
+            the sidebar (is-solo) and the persisted height steps aside — the
+            body flexes to the freed space until Local expands again. */}
         {settings.agentsViewPlacement === 'docked' && (
           <div
-            className={`agents-dock${resizingAgentsDock ? ' is-resizing' : ''}`}
+            className={`agents-dock${resizingAgentsDock ? ' is-resizing' : ''}${
+              dockedLocalCollapsed ? ' is-solo' : ''
+            }`}
             data-testid="agents-dock"
           >
             <div
@@ -4950,7 +5070,7 @@ export function WorkspaceShell() {
               {agentsView.rows.length > 0 && (
                 <>
                   <span className="agents-header__count">{agentsView.rows.length}</span>
-                  <ChevronDownIcon
+                  <IconChevronDown
                     className={`agents-header__chevron${agentsExpanded ? ' is-open' : ''}`}
                   />
                 </>
@@ -4959,7 +5079,9 @@ export function WorkspaceShell() {
             {agentsExpanded && agentsView.rows.length > 0 && (
               <div
                 className="agents-dock-body"
-                style={{ height: appliedAgentsDockHeight }}
+                // Solo (Local minimized): the inline height steps aside so
+                // the is-solo flex rule fills the whole dock with rows.
+                style={dockedLocalCollapsed ? undefined : { height: appliedAgentsDockHeight }}
               >
                 <AgentsRowList
                   rows={agentsView.rows}
@@ -5009,7 +5131,7 @@ export function WorkspaceShell() {
               title="Dismiss"
               onClick={() => setFallbackMessage(null)}
             >
-              <CloseIcon />
+              <IconX />
             </button>
           </div>
         )}
@@ -5057,10 +5179,13 @@ export function WorkspaceShell() {
                     // Tab unread badge (#56): any of the tab's panes is
                     // unread — the mark, the live needs-attention status and
                     // the not-viewed answer all read from the same pure rule
-                    // the pane ring uses. A badge, NOT a status chip (the
-                    // chips stay on the workspace rows, #37 rule).
+                    // the pane ring uses (v2.1.0 PO round 5: the viewed set =
+                    // the active tab of the active workspace while the window
+                    // is focused, so the badge hides the moment the user is
+                    // IN the tab). A badge, NOT a status chip (the chips stay
+                    // on the workspace rows, #37 rule).
                     const tabUnread = leafIds(tab.layout).some((pid) =>
-                      unreadVisible(unread, pid, statuses[pid], tabActive && ws.id === state.activeId && activePanelOf(state, ws.id) === pid),
+                      unreadVisible(unread, pid, statuses[pid], viewedPanels.has(pid)),
                     )
                     return (
                       <div
@@ -5191,7 +5316,7 @@ export function WorkspaceShell() {
                             NO square beside it. The square only shows on an
                             UNPINNED colored tab. */}
                         {tab.pinned === true && (
-                          <PinIcon
+                          <IconPinned
                             className="tab-pin"
                             style={
                               tab.color != null ? { color: tab.color } : undefined
@@ -5226,7 +5351,7 @@ export function WorkspaceShell() {
                           />
                         ) : (
                           <>
-                            <span className="tab-name">{label}</span>
+                            <span className="tab-name">{truncateLabel(label, 12)}</span>
                             {/* Unread badge (#56): a dot after the name while
                                 any pane of this tab waits unread — clears the
                                 moment the panel is viewed (F1's model). */}
@@ -5279,7 +5404,7 @@ export function WorkspaceShell() {
                             requestCloseTab(ws.id, tab.id, tabMenuLabel(ws, tab.id, i))
                           }}
                         >
-                          <CloseIcon />
+                          <IconX />
                         </button>
                       </div>
                     )
@@ -5298,7 +5423,7 @@ export function WorkspaceShell() {
                       )
                     }
                   >
-                    <PlusIcon />
+                    <IconPlus />
                   </button>
                   {/* #78 (v1.6.0): the per-tab shell arrow — rendered ONLY
                       when the detector finds more than one shell (pure rule:
@@ -5328,11 +5453,11 @@ export function WorkspaceShell() {
                           setShellMenuWsId((cur) => (cur === ws.id ? null : ws.id))
                         }}
                       >
-                        <ChevronDownIcon />
+                        <IconChevronDown />
                       </button>
-                      {shellMenuWsId === ws.id && (
+                      {ws.id === shellMenuRenderId && (
                         <div
-                          className="create-dropdown tab-shell-dropdown"
+                          className={`create-dropdown tab-shell-dropdown${shellMenuPop.closing ? ' is-closing' : ''}`}
                           role="menu"
                           data-testid="new-tab-shell-menu"
                           style={{ top: shellMenuPos.top, left: shellMenuPos.left }}
@@ -5425,16 +5550,24 @@ export function WorkspaceShell() {
                         statuses={statuses}
                         statusEnabled={settings.agentStatusEnabled}
                         restartToken={restartTokens[tab.id] ?? 0}
-                        // Unread ring (#56): viewed = the focused pane of the
-                        // ACTIVE tab of the ACTIVE workspace — exactly this
-                        // surface's own two props.
+                        // Unread ring (#56; v2.1.0 PO round 5): viewed = the
+                        // ACTIVE tab of the ACTIVE workspace while the window
+                        // is focused — the whole on-screen split, not just the
+                        // pane that owns the keyboard. The same set every
+                        // badge and row reads.
                         isPanelUnread={(panelId) =>
                           unreadVisible(
                             unread,
                             panelId,
                             statuses[panelId],
-                            isActive && activePanelOf(state, ws.id) === panelId,
+                            viewedPanels.has(panelId),
                           )
+                        }
+                        // Sleep (v2.1.0 PO round 4, ref #162): the shell's
+                        // suspended set is the synchronous source the
+                        // surfaces' teardown reads at unmount time.
+                        isPanelAsleep={(panelId) =>
+                          suspendedPanelsRef.current.has(panelId)
                         }
                       />
                     </div>
@@ -5446,14 +5579,19 @@ export function WorkspaceShell() {
         </div>
       </main>
 
-      {settingsOpen && (
+      {settingsPop.mounted && (
         <SettingsDialog
+          closing={settingsPop.closing}
           settings={settings}
           onChange={applySettings}
           onClose={() => setSettingsOpen(false)}
           onOpenSettingsFile={openSettingsFile}
           onImportWizard={() => {
             setWizardKind('cmux')
+            setWizardOpen(true)
+          }}
+          onHerdrWizard={() => {
+            setWizardKind('herdr')
             setWizardOpen(true)
           }}
           onTransferWizard={(direction) => {
@@ -5496,9 +5634,9 @@ export function WorkspaceShell() {
       {/* Storestation stop confirmation (#86): stopping the daemon kills
           every session it owns — when any exist, the stop is CONFIRMED and
           names the count. Cancel does nothing. */}
-      {storestationStopConfirm != null && (
+      {stopConfirmRender != null && (
         <div
-          className="modal-overlay"
+          className={`modal-overlay${stopConfirmPop.closing ? ' is-closing' : ''}`}
           role="dialog"
           aria-modal="true"
           aria-label="Stop umux Storestation"
@@ -5510,9 +5648,9 @@ export function WorkspaceShell() {
               <span className="modal-card__title">Stop umux Storestation?</span>
             </div>
             <div className="modal-card__message">
-              {storestationStopConfirm === 1
+              {stopConfirmRender === 1
                 ? '1 session is still running. Stopping the daemon closes it and every terminal in it.'
-                : `${storestationStopConfirm} sessions are still running. Stopping the daemon closes them and every terminal in them.`}
+                : `${stopConfirmRender} sessions are still running. Stopping the daemon closes them and every terminal in them.`}
             </div>
             <div className="modal-card__actions">
               <button
@@ -5575,17 +5713,7 @@ export function WorkspaceShell() {
             title="Dismiss"
             onClick={() => setUpdateBannerDismissed(true)}
           >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
+            <IconX />
           </button>
         </div>
       )}
@@ -5597,8 +5725,9 @@ export function WorkspaceShell() {
           the app behind it, so the preview cannot race the live tree. Apply
           persists AND closes Settings (applyWizardState), so both dialogs
           leave together. */}
-      {wizardOpen && wizardKind === 'cmux' && (
+      {wizardPop.mounted && wizardKind === 'cmux' && (
         <ImportWizard
+          closing={wizardPop.closing}
           source={cmuxImportSource({
             liveState: stateRef.current,
             onReadSources: readWizardSources,
@@ -5607,34 +5736,53 @@ export function WorkspaceShell() {
           })}
         />
       )}
-      {wizardOpen &&
+      {/* The herdr import wizard (v2.1.0, story #65): the SAME one-computation
+          dialog, the herdr descriptor. The read is the read-only bridge
+          (#158's read_herdr_import_sources — { session: string | null });
+          Apply persists exactly the previewed state and closes Settings
+          beside the wizard, the cmux mount's twin. */}
+      {wizardPop.mounted && wizardKind === 'herdr' && (
+        <ImportWizard
+          closing={wizardPop.closing}
+          source={herdrImportSource({
+            liveState: stateRef.current,
+            onReadSources: () =>
+              invoke<{ session: string | null }>('read_herdr_import_sources'),
+            onApply: applyWizardState,
+            onClose: () => setWizardOpen(false),
+          })}
+        />
+      )}
+      {wizardPop.mounted &&
         (wizardKind === 'transfer-import' || wizardKind === 'transfer-export') && (
           <ImportWizard
+            closing={wizardPop.closing}
             source={transferWizardSource(
               wizardKind === 'transfer-import' ? 'import' : 'export',
             )}
           />
         )}
 
-      {pendingClose != null && (
+      {pendingCloseShown != null && (
         <CloseConfirmDialog
+          closing={pendingClosePop.closing}
           title={
-            pendingClose.kind === 'panel'
+            pendingCloseShown.kind === 'panel'
               ? 'Close this panel?'
-              : pendingClose.kind === 'tab'
+              : pendingCloseShown.kind === 'tab'
                 ? 'Close this tab?'
-                : pendingClose.kind === 'batch-tab-close'
-                  ? `Close ${pendingClose.tabIds.length} tabs?`
-                  : `Close ${pendingClose.workspaceIds.length} workspaces?`
+                : pendingCloseShown.kind === 'batch-tab-close'
+                  ? `Close ${pendingCloseShown.tabIds.length} tabs?`
+                  : `Close ${pendingCloseShown.workspaceIds.length} workspaces?`
           }
           message={
-            pendingClose.kind === 'panel'
-              ? `Panel ${pendingClose.label} has a running process. Closing it now will terminate that process.`
-              : pendingClose.kind === 'tab'
-                ? `${pendingClose.busyCount} panel${pendingClose.busyCount === 1 ? '' : 's'} in tab ${pendingClose.label} ha${pendingClose.busyCount === 1 ? 's' : 've'} a running process. Closing it now will terminate ${pendingClose.busyCount === 1 ? 'it' : 'them'}.`
-                : pendingClose.kind === 'batch-tab-close'
-                  ? `${pendingClose.busyCount} panel${pendingClose.busyCount === 1 ? '' : 's'} in the selected tabs ha${pendingClose.busyCount === 1 ? 's' : 've'} a running process. Closing them now will terminate ${pendingClose.busyCount === 1 ? 'it' : 'them'}.`
-                  : `${pendingClose.busyCount} panel${pendingClose.busyCount === 1 ? '' : 's'} in the selected workspaces ha${pendingClose.busyCount === 1 ? 's' : 've'} a running process. Closing them now will terminate ${pendingClose.busyCount === 1 ? 'it' : 'them'}.`
+            pendingCloseShown.kind === 'panel'
+              ? `Panel ${pendingCloseShown.label} has a running process. Closing it now will terminate that process.`
+              : pendingCloseShown.kind === 'tab'
+                ? `${pendingCloseShown.busyCount} panel${pendingCloseShown.busyCount === 1 ? '' : 's'} in tab ${pendingCloseShown.label} ha${pendingCloseShown.busyCount === 1 ? 's' : 've'} a running process. Closing it now will terminate ${pendingCloseShown.busyCount === 1 ? 'it' : 'them'}.`
+                : pendingCloseShown.kind === 'batch-tab-close'
+                  ? `${pendingCloseShown.busyCount} panel${pendingCloseShown.busyCount === 1 ? '' : 's'} in the selected tabs ha${pendingCloseShown.busyCount === 1 ? 's' : 've'} a running process. Closing them now will terminate ${pendingCloseShown.busyCount === 1 ? 'it' : 'them'}.`
+                  : `${pendingCloseShown.busyCount} panel${pendingCloseShown.busyCount === 1 ? '' : 's'} in the selected workspaces ha${pendingCloseShown.busyCount === 1 ? 's' : 've'} a running process. Closing them now will terminate ${pendingCloseShown.busyCount === 1 ? 'it' : 'them'}.`
           }
           confirmLabel="Close anyway"
           onConfirm={confirmPendingClose}
@@ -5642,10 +5790,11 @@ export function WorkspaceShell() {
         />
       )}
 
-      {pendingDelete != null && (
+      {pendingDeleteShown != null && (
         <CloseConfirmDialog
+          closing={pendingDeletePop.closing}
           title="Delete this workspace?"
-          message={`Delete "${pendingDelete.name}" and close its panels? Its saved layout and settings for these panels are removed. This cannot be undone.`}
+          message={`Delete "${pendingDeleteShown.name}" and close its panels? Its saved layout and settings for these panels are removed. This cannot be undone.`}
           confirmLabel="Delete"
           onConfirm={confirmPendingDelete}
           onCancel={() => setPendingDelete(null)}
@@ -5667,15 +5816,16 @@ export function WorkspaceShell() {
           group with EVERYTHING inside it. The message names how many
           workspaces are affected and warns when any has a live process —
           the same contract #53's batch actions will reuse. */}
-      {pendingDeleteGroup != null && (
+      {pendingDeleteGroupShown != null && (
         <CloseConfirmDialog
-          title={`Delete group "${pendingDeleteGroup.name}"?`}
-          message={`Delete "${pendingDeleteGroup.name}" with everything inside it? ${
-            pendingDeleteGroup.workspaceCount
-          } workspace${pendingDeleteGroup.workspaceCount === 1 ? '' : 's'} will be removed. This cannot be undone.${
-            pendingDeleteGroup.busyCount > 0
-              ? ` ${pendingDeleteGroup.busyCount} panel${
-                  pendingDeleteGroup.busyCount === 1 ? ' has' : 's have'
+          closing={pendingDeleteGroupPop.closing}
+          title={`Delete group "${pendingDeleteGroupShown.name}"?`}
+          message={`Delete "${pendingDeleteGroupShown.name}" with everything inside it? ${
+            pendingDeleteGroupShown.workspaceCount
+          } workspace${pendingDeleteGroupShown.workspaceCount === 1 ? '' : 's'} will be removed. This cannot be undone.${
+            pendingDeleteGroupShown.busyCount > 0
+              ? ` ${pendingDeleteGroupShown.busyCount} panel${
+                  pendingDeleteGroupShown.busyCount === 1 ? ' has' : 's have'
                 } a running process that will be terminated.`
               : ''
           }`}
@@ -5688,15 +5838,16 @@ export function WorkspaceShell() {
       {/* Batch delete confirmation (#53): ONE dialog for the whole
           selection — total affected workspaces (deduped subtrees) and the
           live-process warning, the same contract as the single/group delete. */}
-      {pendingBatchDelete != null && (
+      {pendingBatchDeleteShown != null && (
         <CloseConfirmDialog
-          title={`Delete ${pendingBatchDelete.workspaceCount} workspace${pendingBatchDelete.workspaceCount === 1 ? '' : 's'}?`}
+          closing={pendingBatchDeletePop.closing}
+          title={`Delete ${pendingBatchDeleteShown.workspaceCount} workspace${pendingBatchDeleteShown.workspaceCount === 1 ? '' : 's'}?`}
           message={`Delete the selection with everything inside it? ${
-            pendingBatchDelete.workspaceCount
-          } workspace${pendingBatchDelete.workspaceCount === 1 ? '' : 's'} will be removed. This cannot be undone.${
-            pendingBatchDelete.busyCount > 0
-              ? ` ${pendingBatchDelete.busyCount} panel${
-                  pendingBatchDelete.busyCount === 1 ? ' has' : 's have'
+            pendingBatchDeleteShown.workspaceCount
+          } workspace${pendingBatchDeleteShown.workspaceCount === 1 ? '' : 's'} will be removed. This cannot be undone.${
+            pendingBatchDeleteShown.busyCount > 0
+              ? ` ${pendingBatchDeleteShown.busyCount} panel${
+                  pendingBatchDeleteShown.busyCount === 1 ? ' has' : 's have'
                 } a running process that will be terminated.`
               : ''
           }`}
@@ -5706,16 +5857,16 @@ export function WorkspaceShell() {
         />
       )}
 
-      {menu && (
+      {menuRender != null && (
         <div
-          className="context-menu"
+          className={`context-menu${menuPop.closing ? ' is-closing' : ''}`}
           ref={menuRef}
           // Position: the pointer's coordinates, PULLED BACK inside the
           // viewport once the menu's real size is known (menuPos; the raw
           // coordinates render for the single pre-paint pass only).
           style={{
-            left: menuPos?.left ?? menu.x,
-            top: menuPos?.top ?? menu.y,
+            left: menuPos?.left ?? menuRender.x,
+            top: menuPos?.top ?? menuRender.y,
           }}
           role="menu"
           // Any click inside the menu (item or padding) closes it — the
@@ -5723,22 +5874,22 @@ export function WorkspaceShell() {
           // time-guarded against the opening gesture.
           onClick={() => setMenu(null)}
         >
-          {menu.switcherFor != null ? (
+          {menuRender.switcherFor != null ? (
             /* View-switcher menu (#130, v2.0.0): one action — Rename. It
                 drives the same inline edit the double-click starts. */
             <button
               className="menu-item"
               role="menuitem"
               onClick={() => {
-                const view = menu.switcherFor as SidebarView
+                const view = menuRender.switcherFor as SidebarView
                 setMenu(null)
                 startSwitcherRename(view)
               }}
             >
-              <PencilIcon />
+              <IconPencil />
               Rename
             </button>
-          ) : menu.wsPickerFor != null ? (
+          ) : menuRender.wsPickerFor != null ? (
             /* "Move to workspace ▸" picker (#106): swaps the menu's contents
                 IN PLACE — one button per OTHER workspace; picking one lands
                 the whole selected tab batch there (moveTabsToWorkspace keeps
@@ -5747,7 +5898,7 @@ export function WorkspaceShell() {
             <div className="menu-picker" onClick={(e) => e.stopPropagation()}>
               <div className="menu-picker-title">Move to workspace…</div>
               {state.workspaces
-                .filter((w) => w.id !== menu.wsPickerFor)
+                .filter((w) => w.id !== menuRender.wsPickerFor)
                 .map((w) => (
                   <button
                     key={w.id}
@@ -5762,7 +5913,7 @@ export function WorkspaceShell() {
                 <div className="menu-note">No other workspaces yet.</div>
               )}
             </div>
-          ) : menu.groupPickerFor != null ? (
+          ) : menuRender.groupPickerFor != null ? (
             /* "Move to group…" picker (#49): swaps the menu's contents IN
                 PLACE — one button per top-level group (the workspace's
                 current group is left out; moving there is a no-op), plus the
@@ -5775,7 +5926,7 @@ export function WorkspaceShell() {
                 .filter(
                   (g) =>
                     g.id !==
-                    state.workspaces.find((w) => w.id === menu.groupPickerFor)
+                    state.workspaces.find((w) => w.id === menuRender.groupPickerFor)
                       ?.groupId,
                 )
                 .map((g) => (
@@ -5785,7 +5936,7 @@ export function WorkspaceShell() {
                     role="menuitem"
                     onClick={() => pickExistingGroup(g.id)}
                   >
-                    <FolderIcon />
+                    <IconFolder />
                     {g.name}
                   </button>
                 ))}
@@ -5806,11 +5957,11 @@ export function WorkspaceShell() {
                 }}
               />
               <button className="menu-item" role="menuitem" onClick={pickNewGroup}>
-                <FolderPlusIcon />
+                <IconFolderPlus />
                 Create group and move
               </button>
             </div>
-          ) : menu.colorPickerFor != null ? (
+          ) : menuRender.colorPickerFor != null ? (
             /* Color swatch picker (#69): the eight fixed palette swatches
                 plus the clear entry, swapped IN PLACE like the group picker.
                 Every row is an ordinary interactive menu-item — the shared
@@ -5821,21 +5972,21 @@ export function WorkspaceShell() {
                 // The picker's target (#69 workspace, #70 tab or group) —
                 // the same lookup the pick handler branches on.
                 let current: string | null = null
-                if (menu.tabId != null) {
+                if (menuRender.tabId != null) {
                   for (const w of state.workspaces) {
-                    const tab = w.tabs?.find((t) => t.id === menu.colorPickerFor)
+                    const tab = w.tabs?.find((t) => t.id === menuRender.colorPickerFor)
                     if (tab != null) {
                       current = tab.color ?? null
                       break
                     }
                   }
-                } else if (state.groups.some((g) => g.id === menu.colorPickerFor)) {
+                } else if (state.groups.some((g) => g.id === menuRender.colorPickerFor)) {
                   current =
-                    state.groups.find((g) => g.id === menu.colorPickerFor)?.color ??
+                    state.groups.find((g) => g.id === menuRender.colorPickerFor)?.color ??
                     null
                 } else {
                   current =
-                    state.workspaces.find((w) => w.id === menu.colorPickerFor)
+                    state.workspaces.find((w) => w.id === menuRender.colorPickerFor)
                       ?.color ?? null
                 }
                 return (
@@ -5855,6 +6006,39 @@ export function WorkspaceShell() {
                         {current === c.hex ? `${c.name} (picked — again to clear)` : c.name}
                       </button>
                     ))}
+                    {/* Custom entry (issue 163 / story #140): an arbitrary
+                        color beside the fixed eight — this SUPERSEDES
+                        v1.5.0's palette-only rule per the PO (2026-09-12),
+                        so do not "fix" it back to palette-only. The native
+                        <input type="color"> emits exactly lowercase
+                        #rrggbb; the pick lands through the SAME shared
+                        handler as the palette rows, whose toggle clears
+                        when the node already wears the exact color. The
+                        input is uncontrolled and reset after every pick,
+                        so re-picking the node's own color fires change
+                        again (native inputs only fire when the value
+                        moves). Clicking anywhere on the row opens the
+                        picker — label-with-input, no showPicker() (that
+                        API is not safe on the Linux webview). */}
+                    <label
+                      className="menu-item"
+                      role="menuitem"
+                      aria-label="Set a custom color"
+                    >
+                      <input
+                        type="color"
+                        className="menu-color-input"
+                        defaultValue={CUSTOM_COLOR_SEED}
+                        onChange={(e) => {
+                          pickWorkspaceColor(e.currentTarget.value)
+                          e.currentTarget.value = CUSTOM_COLOR_SEED
+                        }}
+                      />
+                      {current != null &&
+                      !COLOR_PALETTE.some((c) => c.hex === current)
+                        ? 'Custom (picked — again to clear)'
+                        : 'Custom…'}
+                    </label>
                     <div className="menu-separator" />
                     <button
                       className="menu-item"
@@ -5871,10 +6055,10 @@ export function WorkspaceShell() {
             </div>
           ) : (
             <>
-          {menu.tabId == null && (
+          {menuRender.tabId == null && (
             <>
               <button className="menu-item" role="menuitem" onClick={startCreate}>
-                <PlusIcon />
+                <IconPlus />
                 New workspace
               </button>
               {/* New group (#48): the sidebar's group action, reachable from
@@ -5883,21 +6067,23 @@ export function WorkspaceShell() {
                 setMenu(null)
                 startCreateGroup()
               }}>
-                <FolderPlusIcon />
+                <IconFolderPlus />
                 New group
               </button>
             </>
           )}
           {/* Tab-scoped actions (#37 follow-up): the menu opened from a
               TERMINAL TAB offers the tab's own actions — rename, pin, close —
-              plus the splits (they target the tab's active panel). The
-              workspace-list actions below stay hidden here. */}
-          {menu.tabId != null &&
-            menu.workspaceId != null &&
+              plus the splits (they target the tab's active panel). NO Sleep
+              entry (v2.1.0 PO round 5): Sleep lives only in the selection
+              (batch) and workspace menus. The workspace-list actions below
+              stay hidden here. */}
+          {menuRender.tabId != null &&
+            menuRender.workspaceId != null &&
             !showTabBatch &&
             (() => {
-              const ws = state.workspaces.find((w) => w.id === menu.workspaceId)
-              const index = ws?.tabs?.findIndex((t) => t.id === menu.tabId) ?? -1
+              const ws = state.workspaces.find((w) => w.id === menuRender.workspaceId)
+              const index = ws?.tabs?.findIndex((t) => t.id === menuRender.tabId) ?? -1
               const tab = ws?.tabs?.[index]
               const pinned = tab?.pinned === true
               const only = (ws?.tabs ?? []).length <= 1
@@ -5910,7 +6096,7 @@ export function WorkspaceShell() {
                     role="menuitem"
                     onClick={renameTabFromMenu}
                   >
-                    <PencilIcon />
+                    <IconPencil />
                     Rename tab
                   </button>
                   <button
@@ -5918,7 +6104,7 @@ export function WorkspaceShell() {
                     role="menuitem"
                     onClick={togglePinTabFromMenu}
                   >
-                    <PinIcon />
+                    <IconPinned />
                     {pinned ? 'Unpin tab' : 'Pin tab'}
                   </button>
                   <button
@@ -5931,7 +6117,7 @@ export function WorkspaceShell() {
                       openColorPicker()
                     }}
                   >
-                    <ColorIcon />
+                    <IconContrast />
                     Color
                   </button>
                   <div className="menu-separator" />
@@ -5940,7 +6126,7 @@ export function WorkspaceShell() {
                     role="menuitem"
                     onClick={() => splitFromMenu('horizontal')}
                   >
-                    <SplitHorizontalIcon />
+                    <IconLayoutColumns />
                     Split horizontal
                   </button>
                   <button
@@ -5948,25 +6134,25 @@ export function WorkspaceShell() {
                     role="menuitem"
                     onClick={() => splitFromMenu('vertical')}
                   >
-                    <SplitVerticalIcon />
+                    <IconLayoutRows />
                     Split vertical
                   </button>
-                  <button
-                    className="menu-item"
-                    role="menuitem"
-                    // Separate (#121): the tab's split terminals become
-                    // separate tabs — each with its own folder line + status
-                    // chip in the sidebar. Meaningful only when the tab
-                    // actually HOLDS a split; a single-panel tab says so.
-                    disabled={!separable}
-                    title={
-                      separable ? undefined : 'Nothing to separate — split the tab first'
-                    }
-                    onClick={separateFromMenu}
-                  >
-                    <SeparateIcon />
-                    Separate
-                  </button>
+                  {/* Separate (#121): the tab's split terminals become
+                      separate tabs — each with its own folder line + status
+                      chip in the sidebar. PO round 4: the entry shows ONLY
+                      while the tab HOLDS a split (more than one panel); a
+                      single-panel tab has nothing to separate, so the menu
+                      item is absent — not disabled. */}
+                  {separable && (
+                    <button
+                      className="menu-item"
+                      role="menuitem"
+                      onClick={separateFromMenu}
+                    >
+                      <IconArrowsSplit2 />
+                      Separate
+                    </button>
+                  )}
                   <button
                     className="menu-item"
                     role="menuitem"
@@ -5975,7 +6161,7 @@ export function WorkspaceShell() {
                     // chrome back.
                     onClick={enterTabFullscreen}
                   >
-                    <ZoomIcon />
+                    <IconArrowsDiagonal />
                     Full screen
                   </button>
                   <button
@@ -5988,10 +6174,9 @@ export function WorkspaceShell() {
                     title="Closes and starts every terminal in this tab fresh"
                     onClick={restartTabFromMenu}
                   >
-                    <RefreshIcon />
+                    <IconRefresh />
                     Restart terminal
                   </button>
-                  <div className="menu-separator" />
                   <button
                     className="menu-item danger"
                     role="menuitem"
@@ -5999,7 +6184,7 @@ export function WorkspaceShell() {
                     title={only ? 'A workspace keeps at least one terminal' : undefined}
                     onClick={closeTabFromMenu}
                   >
-                    <CloseIcon />
+                    <IconX />
                     Close tab
                   </button>
                 </>
@@ -6007,18 +6192,36 @@ export function WorkspaceShell() {
             })()}
           {/* Batch TAB menu (#106): opened from a tab that belongs to a
               multi-selection. The single-node actions above hide (the
-              !showTabBatch guard) — these two act on the WHOLE selection:
-              Close selected resolves through the shared confirmation, Move
-              to workspace swaps the menu for the workspace picker IN
-              PLACE. Rename stays single-node by design (the #53 rule). */}
-          {showTabBatch && menu.workspaceId != null && (
+              !showTabBatch guard) — these act on the WHOLE selection: Sleep
+              selected (v2.1.0 PO round 2: the Sleep action joined the tab
+              batch, Sleep ↔ Wake by the selection's state), Close selected
+              resolves through the shared confirmation, Move to workspace
+              swaps the menu for the workspace picker IN PLACE. Rename stays
+              single-node by design (the #53 rule). */}
+          {showTabBatch && menuRender.workspaceId != null && (
             <>
+              <button
+                className="menu-item"
+                role="menuitem"
+                // Sleep (v2.1.0 PO round 4, ref #162): Sleep IS Close — the
+                // selected tabs leave the bar like Close selected, their
+                // PTYs only stay suspended underneath. No flip, no Wake.
+                title="Suspends every terminal of the selected tabs and closes them like Close"
+                onClick={() => {
+                  const wsId = menu?.workspaceId
+                  if (wsId == null) return
+                  sleepTabsFromMenu(wsId, menuTabBatchIds ?? [])
+                }}
+              >
+                <IconMoonStars />
+                Sleep selected
+              </button>
               <button
                 className="menu-item danger"
                 role="menuitem"
                 onClick={closeSelectedTabsFromMenu}
               >
-                <CloseIcon />
+                <IconX />
                 Close selected
               </button>
               <button
@@ -6029,16 +6232,19 @@ export function WorkspaceShell() {
                   openWorkspacePickerFromMenu()
                 }}
               >
-                <FolderIcon />
+                <IconFolder />
                 Move to workspace
               </button>
             </>
           )}
           {/* Batch selection menu (#53): opened from a row that belongs to a
               multi-selection. One set of actions for EVERY selected node —
-              Move to group…, Pin all/Unpin all, Close all, Delete all (the
-              destructive ones resolve to the shared confirmation). Rename is
-              hidden here by design: it is a single-node action only. */}
+              Move to group…, Pin all/Unpin all, Sleep all (v2.1.0 PO round 4,
+              ref #162: Sleep IS Close — the same closeWorkspaces the old
+              Close all ran, the PTYs only stay suspended underneath),
+              Delete all (the destructive one resolves to the shared
+              confirmation). Rename is hidden here by design: it is a
+              single-node action only. */}
           {menuBatchIds != null &&
             (() => {
               const anyUnpinned = menuBatchIds.some(
@@ -6058,7 +6264,7 @@ export function WorkspaceShell() {
                       openGroupPicker()
                     }}
                   >
-                    <FolderIcon />
+                    <IconFolder />
                     Move to group…
                   </button>
                   <button
@@ -6066,39 +6272,46 @@ export function WorkspaceShell() {
                     role="menuitem"
                     onClick={() => batchPinFromMenu(anyUnpinned)}
                   >
-                    <PinIcon />
+                    <IconPinned />
                     {anyUnpinned ? 'Pin all' : 'Unpin all'}
                   </button>
                   <div className="menu-separator" />
                   <button
                     className="menu-item"
                     role="menuitem"
-                    onClick={batchCloseFromMenu}
+                    // Sleep (v2.1.0 PO round 4, ref #162): Sleep IS Close —
+                    // the selected workspaces close like the old Close all,
+                    // their PTYs only stay suspended underneath. No flip.
+                    title="Suspends every terminal of the selected workspaces and closes them like Close"
+                    onClick={() => sleepBatchFromMenu(menuBatchIds)}
                   >
-                    <CloseIcon />
-                    Close all
+                    <IconMoonStars />
+                    Sleep all
                   </button>
                   <button
                     className="menu-item danger"
                     role="menuitem"
                     onClick={batchDeleteFromMenu}
                   >
-                    <CloseIcon />
+                    <IconX />
                     Delete all
                   </button>
                 </>
               )
             })()}
-          {menu.tabId == null && menu.workspaceId && menuBatchIds == null && (() => {
+          {menuRender.tabId == null && menuRender.workspaceId && menuBatchIds == null && (() => {
             // #47 (plan Phase 1): the splits LEFT the workspace menu — they
             // stay on the tab menu and the shortcuts, where the panel they
             // split is unambiguous. Pin / Rename / Delete remain (Adam's
             // position: Pin directly before Delete), joined by "Move to
             // group…" (#49).
             const menuTarget = state.workspaces.find(
-              (w) => w.id === menu.workspaceId,
+              (w) => w.id === menuRender.workspaceId,
             )
             const pinned = menuTarget?.pinned === true
+            // Local for the Sleep handler (the guard already narrowed the
+            // id; the closure needs a plain value).
+            const menuWsId = menuRender.workspaceId ?? ''
             return (
               <>
                 <div className="menu-separator" />
@@ -6107,7 +6320,7 @@ export function WorkspaceShell() {
                   role="menuitem"
                   onClick={togglePinFromMenu}
                 >
-                  <PinIcon />
+                  <IconPinned />
                   {pinned ? 'Unpin workspace' : 'Pin workspace'}
                 </button>
                 <button
@@ -6115,7 +6328,7 @@ export function WorkspaceShell() {
                   role="menuitem"
                   onClick={renameFromMenu}
                 >
-                  <PencilIcon />
+                  <IconPencil />
                   Rename workspace
                 </button>
                 <button
@@ -6129,7 +6342,7 @@ export function WorkspaceShell() {
                     openColorPicker()
                   }}
                 >
-                  <ColorIcon />
+                  <IconContrast />
                   Color
                 </button>
                 <button
@@ -6143,8 +6356,23 @@ export function WorkspaceShell() {
                     openGroupPicker()
                   }}
                 >
-                  <FolderIcon />
+                  <IconFolder />
                   Move to group…
+                </button>
+                <div className="menu-separator" />
+                <button
+                  className="menu-item"
+                  role="menuitem"
+                  // Sleep (v2.1.0 PO round 4, ref #162): Sleep IS Close —
+                  // the workspace closes like closeWorkspace (panels leave
+                  // the view, activation hands to a sibling, the row closes
+                  // like any closed workspace's), its PTYs only stay
+                  // suspended underneath. No flip, no Wake.
+                  title="Suspends every terminal of this workspace and closes it like Close"
+                  onClick={() => sleepWorkspaceFromMenu(menuWsId)}
+                >
+                  <IconMoonStars />
+                  Sleep workspace
                 </button>
                 <div className="menu-separator" />
                 <button
@@ -6152,7 +6380,7 @@ export function WorkspaceShell() {
                   role="menuitem"
                   onClick={deleteFromMenu}
                 >
-                  <CloseIcon />
+                  <IconX />
                   Delete workspace
                 </button>
               </>
@@ -6162,8 +6390,8 @@ export function WorkspaceShell() {
               Unpack (dissolve — children return to top level) and the
               destructive Delete, which asks through the shared confirmation
               whenever the group holds anything. */}
-          {menu.tabId == null && menu.groupId && menuBatchIds == null && (() => {
-            const menuGroup = state.groups.find((g) => g.id === menu.groupId)
+          {menuRender.tabId == null && menuRender.groupId && menuBatchIds == null && (() => {
+            const menuGroup = state.groups.find((g) => g.id === menuRender.groupId)
             if (menuGroup == null) return null
             const pinned = menuGroup.pinned === true
             return (
@@ -6174,7 +6402,7 @@ export function WorkspaceShell() {
                   role="menuitem"
                   onClick={togglePinGroupFromMenu}
                 >
-                  <PinIcon />
+                  <IconPinned />
                   {pinned ? 'Unpin group' : 'Pin group'}
                 </button>
                 <button
@@ -6182,7 +6410,7 @@ export function WorkspaceShell() {
                   role="menuitem"
                   onClick={renameGroupFromMenu}
                 >
-                  <PencilIcon />
+                  <IconPencil />
                   Rename group
                 </button>
                 <button
@@ -6195,7 +6423,7 @@ export function WorkspaceShell() {
                     openColorPicker()
                   }}
                 >
-                  <ColorIcon />
+                  <IconContrast />
                   Color
                 </button>
                 <button
@@ -6203,7 +6431,7 @@ export function WorkspaceShell() {
                   role="menuitem"
                   onClick={unpackGroupFromMenu}
                 >
-                  <FolderIcon />
+                  <IconFolder />
                   Unpack group
                 </button>
                 <div className="menu-separator" />
@@ -6212,25 +6440,25 @@ export function WorkspaceShell() {
                   role="menuitem"
                   onClick={deleteGroupFromMenu}
                 >
-                  <CloseIcon />
+                  <IconX />
                   Delete group
                 </button>
               </>
             )
           })()}
-          {menu.header && (
+          {menuRender.header && (
             <>
               <div className="menu-separator" />
               <button className="menu-item" role="menuitem" onClick={minimize}>
-                <MinimizeIcon />
+                <IconMinus />
                 Minimize
               </button>
               <button className="menu-item" role="menuitem" onClick={toggleMaximize}>
-                <MaximizeIcon />
+                <IconSquare />
                 Maximize
               </button>
               <button className="menu-item danger" role="menuitem" onClick={close}>
-                <CloseIcon />
+                <IconX />
                 Close
               </button>
             </>
@@ -6244,18 +6472,18 @@ export function WorkspaceShell() {
           unambiguous. Round 2: the tooltip is enterable (entering it
           cancels the grace-close). Since #72 each port button OPENS its
           localhost URL in the browser and still copies it. */}
-      {portsTip && portsTip.ports !== null && (
+      {portsTipRender != null && portsTipRender.ports !== null && (
         <div
-          className="tab-ports-tip"
+          className={`tab-ports-tip${portsTipPop.closing ? ' is-closing' : ''}`}
           role="tooltip"
-          style={{ left: portsTip.left, top: portsTip.top }}
+          style={{ left: portsTipRender.left, top: portsTipRender.top }}
           onMouseEnter={holdPortsTip}
           onMouseLeave={closePortsTip}
         >
-          {portsTip.ports.length === 0 ? (
-            formatPorts(portsTip.ports)
+          {portsTipRender.ports.length === 0 ? (
+            formatPorts(portsTipRender.ports)
           ) : (
-            portsTip.ports.map((port, i) => (
+            portsTipRender.ports.map((port, i) => (
               <Fragment key={port}>
                 {i > 0 && ' · '}
                 <button
@@ -6281,7 +6509,7 @@ export function WorkspaceShell() {
           style={{ transform: `translate(${drag.x + 12}px, ${drag.y + 10}px)` }}
         >
           {drag.kind === 'sidebar' && drag.isGroup && (
-            <FolderIcon className="drag-ghost-icon" />
+            <IconFolder className="drag-ghost-icon" />
           )}
           <span>{drag.label}</span>
         </div>

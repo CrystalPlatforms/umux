@@ -83,16 +83,35 @@ describe("apple-design: reduced motion (app.css)", () => {
   });
 });
 
-/** The `cls:active { ... }` rule for a class, or null if it has none. */
+/** Escape a selector for literal use inside a RegExp. */
+function esc(selector: string): string {
+  return selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** The `cls:active { ... }` rule for a class, or null if it has none.
+ * The selector is anchored at a line start and escaped, so `.tab` can never
+ * match inside `.view-tab:active` and `.workspace-row:active` can never
+ * match inside the `.workspace-list.is-agents-styled …` twin. */
 function activeRuleFor(source: string, cls: string): string | null {
-  return source.match(new RegExp(`${cls}:active\\s*\\{[^}]*\\}`))?.[0] ?? null;
+  return source.match(
+    new RegExp(`(?:^|\\n)\\s*${esc(cls)}:active\\s*\\{[^}]*\\}`),
+  )?.[0] ?? null;
+}
+
+/** The BASE rule `cls { ... }` (selector alone on its line), or null. */
+function baseRuleFor(source: string, cls: string): string | null {
+  return source.match(
+    new RegExp(`(?:^|\\n)\\s*${esc(cls)}\\s*\\{[^}]*\\}`),
+  )?.[0] ?? null;
 }
 
 describe("apple-design: press feedback (app.css)", () => {
   // Apple §1 Response: feedback must appear on pointer-DOWN, not on release.
-  // Button-like controls compress (scale) on :active; the shared
-  // --press-scale token exists so reduced motion can neutralize the movement
-  // later without touching each rule.
+  // EVERY interactive control compresses (scale) on :active — the merged
+  // contract (#162, story #101's standing rule): the former LIST_LIKE rows,
+  // tabs, menu items and close affordances compress TOO, with their instant
+  // background highlight kept on top. The shared --press-scale token lets
+  // reduced motion neutralize the movement without touching each rule.
   const BUTTON_LIKE = [
     ".btn-primary",
     ".btn-secondary",
@@ -102,28 +121,66 @@ describe("apple-design: press feedback (app.css)", () => {
     ".mute-button",
     ".panel-close",
     ".fallback-dismiss",
+    // The press rule is now true everywhere (#162): list-like controls press
+    // like buttons, joined here — plus the controls that always compressed
+    // but whose transition must ride the spring token too.
+    ".view-tab",
+    ".agents-header",
+    ".agents-row",
+    ".livebar-pool-chip",
+    ".settings-switch",
+    ".settings-nav-entry",
+    ".tab-ports-tip-port",
   ];
+  // The former LIST_LIKE set: compress AND keep the instant background wash.
+  const LIST_LIKE = [".workspace-row", ".tab", ".menu-item", ".tab-close"];
 
   it("defines a --press-scale token in :root", () => {
     expect(css).toMatch(/--press-scale:\s*0\.9[0-9];/);
   });
 
-  it.each(BUTTON_LIKE)("%s compresses on :active via --press-scale", (cls) => {
-    const activeRule = activeRuleFor(css, cls);
-    expect(activeRule).not.toBeNull();
-    expect(activeRule).toMatch(/transform:\s*scale\(var\(--press-scale\)\)/);
+  // #162: one shared spring-like RETURN easing — a cubic-bezier whose end
+  // control point overshoots (> 1), so a control springs back past rest and
+  // settles. The token lives in :root; every press `transform` transition
+  // references it, so retuning the feel is one line.
+  it("defines a --press-ease spring token (with overshoot) in :root", () => {
+    const token = css.match(/--press-ease:\s*cubic-bezier\(([^)]*)\);/);
+    expect(token).not.toBeNull();
+    const points = token![1].split(",").map((p) => Number.parseFloat(p));
+    expect(points).toHaveLength(4);
+    // Overshoot: a control point's y exceeds 1, so the curve rises past the
+    // target before settling — the spring's bounce.
+    expect(Math.max(points[1], points[3])).toBeGreaterThan(1);
   });
 
-  // List-like controls (sidebar rows, tabs, menu items) highlight instantly
-  // on :active — background feedback, no compression: that is how Apple's own
-  // lists and menus behave.
-  const LIST_LIKE = [".workspace-row", ".tab", ".menu-item", ".tab-close"];
+  it.each([...BUTTON_LIKE, ...LIST_LIKE])(
+    "%s compresses on :active via --press-scale",
+    (cls) => {
+      const activeRule = activeRuleFor(css, cls);
+      expect(activeRule).not.toBeNull();
+      expect(activeRule).toMatch(/transform:\s*scale\(var\(--press-scale\)\)/);
+    },
+  );
 
-  it.each(LIST_LIKE)("%s highlights instantly on :active", (cls) => {
+  it.each([...BUTTON_LIKE, ...LIST_LIKE])(
+    "%s's press transform transition references the spring token",
+    (cls) => {
+      // The transition lives on the control's BASE rule (the :active rule
+      // changes nothing but the transform target), so the same springy curve
+      // carries both the press-in and the release.
+      const rule = baseRuleFor(css, cls);
+      expect(rule, cls).not.toBeNull();
+      expect(rule, cls).toMatch(
+        /transition:[^;]*transform[^;]*var\(--press-ease\)/,
+      );
+    },
+  );
+
+  it.each(LIST_LIKE)("%s still highlights instantly on :active", (cls) => {
     const activeRule = activeRuleFor(css, cls);
     expect(activeRule).not.toBeNull();
-    // Instant means at least one visible change declared in the rule.
-    expect(activeRule!.replace(/^[^{]*\{/, "").trim()).not.toBe("");
+    // Compression was ADDED on top — the background highlight stays.
+    expect(activeRule).toMatch(/background:/);
   });
 });
 

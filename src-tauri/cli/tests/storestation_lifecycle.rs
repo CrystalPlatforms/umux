@@ -216,7 +216,14 @@ fn second_run_refuses_with_exit_4_naming_the_running_pid() {
 
 // AC3: `umux-storestation stop` stops the daemon, removes socket+pid, and the next
 // status answers offline with exit 0.
+// Gate: `#[cfg(not(windows))]` (v2.1.0 TESTY — surfaced by the Windows run)
+// — the socket is a unix UDS FILE in the config dir; Windows has no socket
+// filesystem (the transport is the named pipe, socketpath.rs), so the
+// socket-file assertions have no Windows answer. The stop semantics WITHOUT
+// the file contract run on both stacks (daemon_serves_a_temp_instance,
+// status_immediately_after_stop).
 #[test]
+#[cfg(not(windows))]
 fn stop_stops_the_daemon_and_removes_socket_and_pid_files() {
     let store = tempfile::tempdir().unwrap();
 
@@ -273,7 +280,13 @@ fn status_immediately_after_stop_reads_offline_exit_0() {
 
 // AC4: bogus leftover socket/pid files (a crash's leftovers) are REPORTED as
 // stale by status, and the next daemon start cleans them and serves.
+// Gate: `#[cfg(not(windows))]` (v2.1.0 TESTY — surfaced by the Windows run)
+// — the junk storestation.sock FILE is "exactly what a hard crash leaves
+// behind on unix" (the test's own premise); the Windows transport is a named
+// pipe, status reads pipe liveness, and a junk file is inert there
+// (staleSocket stays false). Same rule as the sh-only daemon tests.
 #[test]
+#[cfg(not(windows))]
 fn stale_leftovers_are_reported_by_status_and_cleaned_by_next_start() {
     let store = tempfile::tempdir().unwrap();
 

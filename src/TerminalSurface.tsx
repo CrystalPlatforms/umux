@@ -71,6 +71,7 @@ export function TerminalSurface({
   focused,
   context,
   restartToken,
+  asleep,
   onActivity,
   onCompletion,
   onViewportResize,
@@ -110,6 +111,16 @@ export function TerminalSurface({
   // a running counter per tab is what the shell sends. Absent = the effect
   // runs once per mount, as it always has.
   restartToken?: number
+  // The Sleep action (v2.1.0 PO round 4, ref #162): Sleep IS Close — the
+  // host removes the element through the plain close ops, and the ONE
+  // difference underneath is that the panels' PTYs are SUSPENDED
+  // (pty_suspend) instead of killed. This prop is the LIVE getter the
+  // surface consults at TEARDOWN time: a panel that reads true there was
+  // slept, not closed — its PTY must stay suspended in the backend, so the
+  // teardown skips the close invoke. A getter, not a captured boolean: the
+  // slept panel unmounts in the very commit that would first render it
+  // asleep, so a value snapped at render would always miss.
+  asleep?: () => boolean
   // Reports the backend PTY/SSH id assigned to this surface (v0.2 Phase 4
   // / #28): this component owns the panelId↔ptyId mapping, and the close-
   // confirmation check needs it ("is a live process running in THIS panel?").
@@ -662,7 +673,14 @@ export function TerminalSurface({
         void unlistenExitP.then((fn) => fn())
         void unlistenCompletionP.then((fn) => fn())
         void opened.then(() => {
-          if (panelId != null) void invoke(closeCmd, { id: panelId })
+          // Sleep (v2.1.0 PO round 4, ref #162): a panel that reads asleep at
+          // teardown was SLEPT, not closed — Sleep removed the element
+          // through the plain close ops, but the PTY is SUSPENDED and must
+          // stay that way in the background. Skip the close; the backend
+          // keeps the frozen process (and reaps it at app exit).
+          if (panelId != null && asleep?.() !== true) {
+            void invoke(closeCmd, { id: panelId })
+          }
         })
         term.dispose()
         termRef.current = null
@@ -698,6 +716,8 @@ export function TerminalSurface({
         ref={containerRef}
         style={{ width: '100%', height: '100%', background: '#000' }}
       />
+      {/* PO round 3: the sleep wears NO badge and NO placeholder — a frozen
+          pane looks exactly like any pane; the view switches away instead. */}
       {error != null && (
         <div
           role="alert"

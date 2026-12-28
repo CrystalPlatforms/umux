@@ -69,8 +69,14 @@ export type AgentsViewInputs = {
   /// The unread markers (row underline reads through unreadVisible).
   unread: UnreadMarkers
   /// The currently viewed panel (the focused pane of the active tab of the
-  /// active workspace) — a viewed panel's row never shows underlined.
+  /// active workspace) — highlights the row the user is on (is-active).
   viewedPanelId: string | null
+  /// ALL panels currently on screen (v2.1.0 PO round 5): every leaf of the
+  /// ACTIVE tab of the ACTIVE workspace, WHILE the OS window is focused — a
+  /// split's side-by-side panes are as seen as the keyboard owner. Empty when
+  /// the window is in the background (nothing counts as viewed). A panel in
+  /// this set never shows the unread underline.
+  viewedPanels: ReadonlySet<string>
   /// #27: with session restore off, saved cwds must not pose as folders.
   sessionRestoreEnabled: boolean
 }
@@ -84,7 +90,7 @@ export function reconcileAgentsView(
   inputs: AgentsViewInputs,
   now: number,
 ): AgentsViewRuntime {
-  const { state, statuses, presence, lastSignalAt, unread, viewedPanelId } = inputs
+  const { state, statuses, presence, lastSignalAt, unread, viewedPanels } = inputs
   // Which panel lives where, for the OPEN workspaces only — a closed
   // workspace's panels are gone (their shells torn down), so no rows.
   const detectedAt: Record<string, number> = {}
@@ -116,7 +122,7 @@ export function reconcileAgentsView(
           tab: tab.name ?? `Tab ${(ws.tabs ?? []).indexOf(tab) + 1}`,
           folder,
           status,
-          unread: unreadVisible(unread, panelId, status, viewedPanelId === panelId),
+          unread: unreadVisible(unread, panelId, status, viewedPanels.has(panelId)),
           detectedAt: since,
         })
       }

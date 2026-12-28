@@ -34,6 +34,19 @@
 // the toggle error render in the view — nothing is ever silent.
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+// #100: Tabler icons replace the hand-rolled inline SVGs (named imports,
+// tree-shaken; sizes stay with the per-context CSS rules).
+import { IconX } from '@tabler/icons-react'
+// v2.1.0 UX polish: mount-through-exit for the dialog's dropdowns and the
+// two nested modals (the `.is-closing` hold).
+import { usePopPresence } from './popPresence'
+import { COLOR_PALETTE } from './workspaces'
+// #139 (v2.1.0): the accent's on-color derivation feeds the preview swatch.
+import { DEFAULT_ACCENT, onAccentFor } from './accent'
+// #166 (v2.1.0 PO round 3): the Background setting's derivation feeds the
+// bg preview (the blended --bg-app the pick produces) and the Default
+// swatch's fill (today's dark surface).
+import { DEFAULT_BG_APP as DEFAULT_SURFACE, bgRootVars } from './appBg'
 import { defaultSettings, LIVEBAR_SEGMENTS, type Settings } from './settings'
 import { isMacosPlatform, isWindowsPlatform } from './importWizard'
 import { downloadProgressText, type UpdateState } from './updater'
@@ -243,6 +256,7 @@ export function SettingsDialog({
   onClose,
   onOpenSettingsFile,
   onImportWizard,
+  onHerdrWizard,
   onResetAll,
   updates,
   appVersion,
@@ -259,6 +273,7 @@ export function SettingsDialog({
   onTransferWizard,
   onExportFile,
   exportStatus = null,
+  closing = false,
 }: {
   settings: Settings
   onChange: (patch: Partial<Settings>) => void
@@ -272,6 +287,10 @@ export function SettingsDialog({
   // renders from WorkspaceShell; Apply closes BOTH dialogs, so this
   // component stays invoke-free with no outcome line of its own.
   onImportWizard?: () => void
+  // The "from herdr" menu item (v2.1.0, story #65): the same contract as
+  // onImportWizard, the same Windows gating (herdr's file layout is not
+  // observed there — the recorded cmux precedent, one line to revert).
+  onHerdrWizard?: () => void
   // Factory reset (#74): clicking asks the parent to wipe EVERY umux state
   // file and relaunch first-run clean. Presentational here — the invoke and
   // the relaunch live in WorkspaceShell. The button arms on the FIRST click
@@ -357,14 +376,17 @@ export function SettingsDialog({
   // the item so two writes never race; info shows the written path; error
   // renders in the error style). null = no line.
   exportStatus?: { kind: 'busy' | 'info' | 'error'; text: string } | null
+  // The parent's popPresence exit window (v2.1.0 UX polish): true while the
+  // dialog plays its `.is-closing` animation before the parent unmounts it.
+  closing?: boolean
 }) {
   // The sub-views (2026-10-02 rework, Adam): 'main' is the regular settings
-  // page; 'storestation', 'core', 'livebar' and 'reset' are the dedicated
-  // screens the entry buttons open — each REPLACES the whole settings page.
-  // Local presentational state only — WorkspaceShell renders this dialog
-  // conditionally, so every fresh open starts on 'main'.
+  // page; 'storestation', 'core', 'livebar', 'accent' and 'reset' are the
+  // dedicated screens the entry buttons open — each REPLACES the whole
+  // settings page. Local presentational state only — WorkspaceShell renders
+  // this dialog conditionally, so every fresh open starts on 'main'.
   const [view, setView] =
-    useState<'main' | 'storestation' | 'core' | 'core-lid-help' | 'reset' | 'livebar'>('main')
+    useState<'main' | 'storestation' | 'core' | 'core-lid-help' | 'reset' | 'livebar' | 'accent'>('main')
 
   // The Windows lid caveat (#95): when the daemon HOLDS the block, its
   // instruction is the long lid how-to — the Core screen shows a short note
@@ -391,6 +413,7 @@ export function SettingsDialog({
     if (saved == null) return ''
     return shells.some((s) => s.launchCommand === saved) ? '' : saved
   })
+  const customDialogPop = usePopPresence(customOpen)
 
   // The Core Session length dialog (#114): the switch (macOS) or the Start/
   // Extend buttons open it — a session starts only FROM the dialog, with
@@ -400,6 +423,7 @@ export function SettingsDialog({
   const [sessionDialogMode, setSessionDialogMode] = useState<'start' | 'extend'>('start')
   const [sessionDuration, setSessionDuration] = useState('90m')
   const [sessionDialogError, setSessionDialogError] = useState<string | null>(null)
+  const sessionDialogPop = usePopPresence(sessionDialogOpen)
 
   // Escape closes the dialog — the same dismissal key the rename/create
   // inputs use, so the app has one "back out" reflex everywhere. While the
@@ -435,6 +459,11 @@ export function SettingsDialog({
   // independent menu — opening one never implies the other.
   const [exportOpen, setExportOpen] = useState(false)
   const exportRef = useRef<HTMLDivElement | null>(null)
+  // Mount-through-exit holds (v2.1.0 UX polish): the menus (and the two
+  // nested dialogs further down) stay mounted for their `.is-closing`
+  // animation before unmounting.
+  const importPop = usePopPresence(importOpen)
+  const exportPop = usePopPresence(exportOpen)
   useEffect(() => {
     if (!importOpen && !exportOpen) return
     const close = (e: PointerEvent) => {
@@ -464,6 +493,7 @@ export function SettingsDialog({
   const [shellPickerOpen, setShellPickerOpen] = useState(false)
   const [shellPickerPos, setShellPickerPos] = useState({ top: 0, left: 0, maxWidth: 480 })
   const shellPickerRef = useRef<HTMLDivElement | null>(null)
+  const shellPickerPop = usePopPresence(shellPickerOpen)
   useEffect(() => {
     if (!shellPickerOpen) return
     const close = (e: PointerEvent) => {
@@ -489,6 +519,7 @@ export function SettingsDialog({
   const placementRef = useRef<HTMLDivElement | null>(null)
   const placementAnchor = useRef<DOMRect | null>(null)
   const placementMenuRef = useRef<HTMLDivElement | null>(null)
+  const placementPop = usePopPresence(placementOpen)
   useEffect(() => {
     if (!placementOpen) return
     const close = (e: PointerEvent) => {
@@ -733,14 +764,14 @@ export function SettingsDialog({
   return (
     <>
       <div
-        className="modal-overlay"
+        className={`modal-overlay${closing ? ' is-closing' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-label="Settings"
         data-testid="settings-dialog"
         onClick={onClose}
       >
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card modal-card--settings" onClick={(e) => e.stopPropagation()}>
         <div className="modal-card__header">
           <span className="modal-card__title settings-dialog__title">
             {view === 'storestation'
@@ -755,7 +786,9 @@ export function SettingsDialog({
                     ? 'Reset umux'
                     : view === 'livebar'
                       ? 'umux Livebar'
-                      : 'Settings'}
+                      : view === 'accent'
+                        ? 'Accent & Background'
+                        : 'Settings'}
           </span>
           <button
             type="button"
@@ -764,17 +797,7 @@ export function SettingsDialog({
             title="Close settings"
             onClick={onClose}
           >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
+            <IconX />
           </button>
         </div>
 
@@ -859,10 +882,10 @@ export function SettingsDialog({
             >
               {placementLabel}
             </button>
-            {placementOpen && (
+            {placementPop.mounted && (
               <div
                 ref={placementMenuRef}
-                className="create-dropdown settings-shell-dropdown"
+                className={`create-dropdown settings-shell-dropdown${placementPop.closing ? ' is-closing' : ''}`}
                 role="menu"
                 data-testid="agents-placement-menu"
                 style={{
@@ -941,10 +964,10 @@ export function SettingsDialog({
             >
               {currentShellLabel}
             </button>
-            {shellPickerOpen && (
+            {shellPickerPop.mounted && (
               <div
                 ref={pickerMenuRef}
-                className="create-dropdown settings-shell-dropdown"
+                className={`create-dropdown settings-shell-dropdown${shellPickerPop.closing ? ' is-closing' : ''}`}
                 role="menu"
                 data-testid="shell-picker-menu"
                 style={{
@@ -1052,8 +1075,11 @@ export function SettingsDialog({
                     >
                       Import
                     </button>
-                    {importOpen && (
-                      <div className="create-dropdown" role="menu">
+                    {importPop.mounted && (
+                      <div
+                        className={`create-dropdown${importPop.closing ? ' is-closing' : ''}`}
+                        role="menu"
+                      >
                         {onImportWizard != null && !isWindowsPlatform() && (
                           <button
                             className="menu-item"
@@ -1065,6 +1091,23 @@ export function SettingsDialog({
                             }}
                           >
                             from cmux
+                          </button>
+                        )}
+                        {/* v2.1.0 (story #65): the herdr import beside cmux,
+                            the SAME Windows gating (hidden until herdr's
+                            file layout is observed there — the recorded
+                            cmux precedent; one line to revert). */}
+                        {onHerdrWizard != null && !isWindowsPlatform() && (
+                          <button
+                            className="menu-item"
+                            role="menuitem"
+                            data-testid="import-herdr"
+                            onClick={() => {
+                              setImportOpen(false)
+                              onHerdrWizard()
+                            }}
+                          >
+                            from herdr
                           </button>
                         )}
                         {onTransferWizard != null && (
@@ -1095,8 +1138,11 @@ export function SettingsDialog({
                     >
                       Export
                     </button>
-                    {exportOpen && (
-                      <div className="create-dropdown" role="menu">
+                    {exportPop.mounted && (
+                      <div
+                        className={`create-dropdown${exportPop.closing ? ' is-closing' : ''}`}
+                        role="menu"
+                      >
                         {onTransferWizard != null && (
                           <button
                             className="menu-item"
@@ -1199,6 +1245,25 @@ export function SettingsDialog({
             onClick={() => setView('livebar')}
           >
             umux Livebar
+          </button>
+        )}
+
+        {/* Accent & Background (v2.1.0 PO rounds, #166): the fourth entry
+            button, the same full-width plain-text pattern — the TWO
+            independent pickers (the eight palette swatches, the rainbow
+            Custom input, Default and the live preview, once for accent and
+            once for background) live on their own screen exactly like
+            Livebar's configurator; opening it replaces the whole settings
+            page. */}
+        {view === 'main' && (
+          <button
+            type="button"
+            className="settings-nav-entry"
+            data-testid="accent-open"
+            aria-label="Accent & Background"
+            onClick={() => setView('accent')}
+          >
+            Accent &amp; Background
           </button>
         )}
 
@@ -1605,16 +1670,7 @@ export function SettingsDialog({
                             applyLivebarSegments(removeLivebarSegment(settings.livebar.segments, seg))
                           }}
                         >
-                          <svg
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            aria-hidden="true"
-                          >
-                            <path d="M6 6l12 12M18 6L6 18" />
-                          </svg>
+                          <IconX />
                         </button>
                       </li>
                     ))}
@@ -1689,6 +1745,187 @@ export function SettingsDialog({
           </>
         )}
 
+        {/* The Accent view itself (v2.1.0 PO round, #166): the former
+            inline settings-row moved here 1:1 — the label + description row,
+            then the picker — navigated exactly like Storestation/Core/
+            Livebar: the entry button opens it, Back or Escape returns, the
+            main settings page is fully replaced. The pick reports through
+            the usual onChange round-trip; the shell applies the root
+            variables (--accent / --accent-soft / --accent-line /
+            --on-accent), immediately, no restart. A workspace/tab/group
+            carrying its own color keeps it (item color > global accent,
+            structurally in place). */}
+        {view === 'accent' && (
+          <>
+            <button
+              type="button"
+              className="settings-nav-entry"
+              data-testid="settings-back"
+              onClick={() => setView('main')}
+            >
+              ← Back
+            </button>
+            <div className="settings-row" data-testid="accent-section">
+              <div className="settings-row__text">
+                <span className="settings-row__label">Accent color</span>
+                <span className="settings-row__description">
+                  The color rails, highlights and buttons follow.
+                </span>
+              </div>
+            </div>
+            <div
+              className="accent-picker accent-picker--page"
+              role="radiogroup"
+              aria-label="Accent color"
+            >
+              {COLOR_PALETTE.map((c) => (
+                <button
+                  key={c.hex}
+                  type="button"
+                  className={`accent-swatch${settings.accent === c.hex ? ' is-picked' : ''}`}
+                  aria-label={`Accent ${c.name}`}
+                  title={c.name}
+                  aria-pressed={settings.accent === c.hex}
+                  data-testid={`accent-${c.hex}`}
+                  onClick={() => onChange({ accent: c.hex })}
+                >
+                  <span className="accent-swatch__fill" style={{ background: c.hex }} />
+                </button>
+              ))}
+              {/* Custom: the native <input type="color"> (emits exactly
+                  lowercase #rrggbb), uncontrolled and reset after every pick
+                  so re-picking the current color still fires change. The
+                  swatch itself is the rainbow ring (issue 163 PO round) —
+                  visually distinct from the palette dots. */}
+              <input
+                type="color"
+                className={`accent-swatch accent-swatch--custom${settings.accent !== 'default' && settings.accent !== DEFAULT_ACCENT ? ' is-picked' : ''}`}
+                aria-label="Accent Custom"
+                title="Custom"
+                defaultValue={DEFAULT_ACCENT}
+                data-testid="accent-custom"
+                onChange={(e) => {
+                  const hex = e.currentTarget.value
+                  e.currentTarget.value = DEFAULT_ACCENT
+                  onChange({ accent: hex })
+                }}
+              />
+              {/* Default: clears to the stylesheet's blue. */}
+              <button
+                type="button"
+                className={`accent-swatch accent-swatch--default${settings.accent === 'default' ? ' is-picked' : ''}`}
+                aria-label="Accent Default"
+                title="Default"
+                aria-pressed={settings.accent === 'default'}
+                data-testid="accent-default"
+                onClick={() => onChange({ accent: 'default' })}
+              >
+                <span
+                  className="accent-swatch__fill accent-swatch__fill--default"
+                  style={{ background: DEFAULT_ACCENT }}
+                />
+              </button>
+              {/* Live preview: what the current accent paints (fill + the
+                  on-accent ink the luminance helper picks). */}
+              <span
+                className="accent-swatch__preview"
+                data-testid="accent-preview"
+                title="Current accent"
+                style={{
+                  background:
+                    settings.accent === 'default' ? DEFAULT_ACCENT : settings.accent,
+                  color: onAccentFor(
+                    settings.accent === 'default' ? DEFAULT_ACCENT : settings.accent,
+                  ),
+                }}
+              >
+                Aa
+              </span>
+            </div>
+
+            {/* The Background picker (#166 PO round 3): the SECOND picker of
+                this screen, INDEPENDENT of the accent above — accent colors
+                elements, background tints the big surfaces (the window, top
+                bar, sidebar; a low-alpha blade wash, src/appBg.ts). Its own
+                value, its own persistence: a pick here never touches the
+                accent, and vice versa. The palette/Custom/Default contract
+                mirrors the accent picker 1:1; the preview shows the tinted
+                app surface the pick produces. */}
+            <div className="settings-row" data-testid="bg-section">
+              <div className="settings-row__text">
+                <span className="settings-row__label">Background</span>
+                <span className="settings-row__description">
+                  The window, top bar and sidebar tint pale toward this color.
+                </span>
+              </div>
+            </div>
+            <div
+              className="accent-picker accent-picker--page"
+              role="radiogroup"
+              aria-label="Background"
+            >
+              {COLOR_PALETTE.map((c) => (
+                <button
+                  key={c.hex}
+                  type="button"
+                  className={`accent-swatch${settings.bg === c.hex ? ' is-picked' : ''}`}
+                  aria-label={`Background ${c.name}`}
+                  title={c.name}
+                  aria-pressed={settings.bg === c.hex}
+                  data-testid={`bg-${c.hex}`}
+                  onClick={() => onChange({ bg: c.hex })}
+                >
+                  <span className="accent-swatch__fill" style={{ background: c.hex }} />
+                </button>
+              ))}
+              {/* Custom: the native <input type="color"> — the accent
+                  picker's contract verbatim (lowercase #rrggbb, uncontrolled,
+                  reset after every pick). */}
+              <input
+                type="color"
+                className={`accent-swatch accent-swatch--custom${settings.bg !== 'default' && settings.bg !== DEFAULT_ACCENT ? ' is-picked' : ''}`}
+                aria-label="Background Custom"
+                title="Custom"
+                defaultValue={DEFAULT_ACCENT}
+                data-testid="bg-custom"
+                onChange={(e) => {
+                  const hex = e.currentTarget.value
+                  e.currentTarget.value = DEFAULT_ACCENT
+                  onChange({ bg: hex })
+                }}
+              />
+              {/* Default: clears to the stylesheet's own surfaces. */}
+              <button
+                type="button"
+                className={`accent-swatch accent-swatch--default${settings.bg === 'default' ? ' is-picked' : ''}`}
+                aria-label="Background Default"
+                title="Default"
+                aria-pressed={settings.bg === 'default'}
+                data-testid="bg-default"
+                onClick={() => onChange({ bg: 'default' })}
+              >
+                <span
+                  className="accent-swatch__fill accent-swatch__fill--default"
+                  style={{ background: DEFAULT_SURFACE }}
+                />
+              </button>
+              {/* Live preview: the app surface the current pick blends to
+                  (the --bg-app value; the default row shows today's dark). */}
+              <span
+                className="accent-swatch__preview"
+                data-testid="bg-preview"
+                title="Current background"
+                style={{
+                  background: bgRootVars(settings.bg)?.['--bg-app'] ?? DEFAULT_SURFACE,
+                  color: 'var(--text)',
+                }}
+              >
+                Aa
+              </span>
+            </div>
+          </>
+        )}
+
         {/* The footnote is ALWAYS the last line of the dialog — on the main
             page and inside both sub-views (2026-10-02, Adam). */}
         <div className="settings-footnote">
@@ -1711,9 +1948,9 @@ export function SettingsDialog({
           locally, and the 24 h cap stays the DAEMON's refusal (it surfaces
           in the section, never silence). Escape/overlay/Cancel back out
           without starting anything. */}
-      {sessionDialogOpen && (
+      {sessionDialogPop.mounted && (
         <div
-          className="modal-overlay"
+          className={`modal-overlay${sessionDialogPop.closing ? ' is-closing' : ''}`}
           role="dialog"
           aria-modal="true"
           aria-label={sessionDialogMode === 'extend' ? 'Extend Core Session' : 'Core Session length'}
@@ -1775,9 +2012,9 @@ export function SettingsDialog({
       {/* Custom shell command dialog (#77, fix round 2): opened by the
           picker's "Custom…" menu item. Escape/overlay/Cancel back out without
           changing anything; Use applies the command trimmed. */}
-      {customOpen && (
+      {customDialogPop.mounted && (
         <div
-          className="modal-overlay"
+          className={`modal-overlay${customDialogPop.closing ? ' is-closing' : ''}`}
           role="dialog"
           aria-modal="true"
           aria-label="Custom shell command"
