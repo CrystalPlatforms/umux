@@ -1,7 +1,8 @@
 // overlayScrollbars — the shared overlay-scrollbar module (#105 / story 11).
 //
-// ONE definition for the five scroll regions (sidebar list, tab bar, Settings
-// card, cmux import preview, dialogs): a thin bar with a transparent track
+// ONE definition for the scroll regions (sidebar list, tab bar, Settings
+// card, cmux import preview, dialogs, and — since v2.2.0 — the command
+// palette's action list): a thin bar with a transparent track
 // that shows only while the region is SCROLLING (the scroll-flash class the
 // behavior half toggles) or while the region is HOVERED, fading out shortly
 // after scrolling stops. The terminal pane's own scrollbar is deliberately
@@ -24,12 +25,14 @@
 // (the same compromise viewport.test.ts made for the page scrollbar), and
 // pin the no-pseudo constraint so the crash can never come back.
 
-/// The five regions as ONE selector list — the single source both the CSS
+/// The regions as ONE selector list — the single source both the CSS
 /// and the scroll-flash delegate read. `.modal-card` covers two regions at
 /// once: the Settings card AND every dialog (close confirmations, the custom
-/// shell dialog, ...).
+/// shell dialog, ...). `.command-palette-list` joins in v2.2.0: the palette
+/// scrolls with the same thin overlay bar as every other region — never the
+/// native scrollbar.
 export const OVERLAY_REGION_SELECTOR =
-  '.workspace-list, .tab-bar, .modal-card, .import-wizard__preview'
+  '.workspace-list, .tab-bar, .modal-card, .import-wizard__preview, .command-palette-list'
 
 /// How long the thumb stays visible after the LAST scroll event before it
 /// fades out. Continuous scrolling re-arms the timer, so the bar never
@@ -65,7 +68,7 @@ ${OVERLAY_REGION_SELECTOR}.is-scrolling {
 /// The scroll-flash behavior: on every scroll event (capture — scroll does
 /// not bubble) a region gains `.is-scrolling` and loses it again `fadeMs`
 /// after its LAST event, so continuous scrolling keeps the thumb up and the
-/// fade only starts once the wheel stops. Elements outside the five regions
+/// fade only starts once the wheel stops. Elements outside these regions
 /// (the terminal viewport first among them) are ignored. Returns the
 /// cleanup.
 export function attachScrollFlash(
