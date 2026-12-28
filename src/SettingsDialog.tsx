@@ -36,7 +36,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 // #100: Tabler icons replace the hand-rolled inline SVGs (named imports,
 // tree-shaken; sizes stay with the per-context CSS rules).
-import { IconX } from '@tabler/icons-react'
+import { IconKeyboard, IconX } from '@tabler/icons-react'
 // v2.1.0 UX polish: mount-through-exit for the dialog's dropdowns and the
 // two nested modals (the `.is-closing` hold).
 import { usePopPresence } from './popPresence'
@@ -47,7 +47,19 @@ import { DEFAULT_ACCENT, onAccentFor } from './accent'
 // bg preview (the blended --bg-app the pick produces) and the Default
 // swatch's fill (today's dark surface).
 import { DEFAULT_BG_APP as DEFAULT_SURFACE, bgRootVars } from './appBg'
-import { defaultSettings, LIVEBAR_SEGMENTS, type Settings } from './settings'
+import { defaultSettings, LIVEBAR_SEGMENTS, applySettingByKey, type Settings } from './settings'
+// The shortcut editor (v2.2.0, #176) reads the ActionRegistry: the action
+// list with its groups, the chord model (display + capture), the
+// `shortcut-<id>` key builder.
+import {
+  REGISTRY,
+  chordFromKeyEvent,
+  effectiveBindings,
+  formatChordDisplay,
+  shortcutActionKey,
+  type ActionGroup,
+  type ActionId,
+} from './actionRegistry'
 import { isMacosPlatform, isWindowsPlatform } from './importWizard'
 import { downloadProgressText, type UpdateState } from './updater'
 import { pickerOptions, type ShellEntry } from './shellDetector'
@@ -381,12 +393,89 @@ export function SettingsDialog({
   closing?: boolean
 }) {
   // The sub-views (2026-10-02 rework, Adam): 'main' is the regular settings
-  // page; 'storestation', 'core', 'livebar', 'accent' and 'reset' are the
-  // dedicated screens the entry buttons open — each REPLACES the whole
-  // settings page. Local presentational state only — WorkspaceShell renders
-  // this dialog conditionally, so every fresh open starts on 'main'.
+  // page; 'storestation', 'core', 'livebar', 'accent', 'shortcuts' and
+  // 'reset' are the dedicated screens the entry buttons open — each
+  // REPLACES the whole settings page. Local presentational state only —
+  // WorkspaceShell renders this dialog conditionally, so every fresh open
+  // starts on 'main'.
   const [view, setView] =
-    useState<'main' | 'storestation' | 'core' | 'core-lid-help' | 'reset' | 'livebar' | 'accent'>('main')
+    useState<'main' | 'storestation' | 'core' | 'core-lid-help' | 'reset' | 'livebar' | 'accent' | 'shortcuts'>('main')
+
+  // The shortcut editor (v2.2.0, #176): the action currently in CAPTURE
+  // mode ("press the new shortcut…") and the last capture refusal. One
+  // capture at a time; the capture input owns its keys (see the view).
+  const [captureFor, setCaptureFor] = useState<ActionId | null>(null)
+  const [captureError, setCaptureError] = useState<string | null>(null)
+  // The capture plays the popPresence in/out pair (the house mount-through-
+  // exit), keyed on whether ANY capture is open.
+  const capturePop = usePopPresence(captureFor != null)
+
+  // The effective bindings the rows display (defaults + the saved
+  // overrides) and the groups in registry order (Workspace → Panels →
+  // Navigation → App) — the editor renders one section per group.
+  const effectiveShortcuts = effectiveBindings(settings.shortcuts)
+  const shortcutGroups: ActionGroup[] = []
+  for (const entry of REGISTRY) {
+    if (!shortcutGroups.includes(entry.group)) shortcutGroups.push(entry.group)
+  }
+
+  // The capture's key handling: the AUTOCAPTURE input is focused, so the
+  // shell's global shortcut listener self-suppresses (activeTagOf INPUT)
+  // and every keydown lands here — no window listener, no ordering race
+  // with the shell's capture-phase handler. Escape cancels (its
+  // stopPropagation keeps the dialog's own Escape handler from ALSO
+  // navigating back); modifiers alone are ignored (a chord is still being
+  // composed); anything else is validated through the shared chord model:
+  // an illegal shape and a taken chord each show the refusal and KEEP the
+  // capture open (plan decisions 3 and 5), a legal chord applies through
+  // the ordinary applySettingByKey path (the CLI's twin — the same
+  // messages) and closes the capture.
+  const handleCaptureKey = (e: React.KeyboardEvent) => {
+    if (captureFor == null) return
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      setCaptureFor(null)
+      setCaptureError(null)
+      return
+    }
+    if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return
+    e.preventDefault()
+    const chord = chordFromKeyEvent({
+      key: e.key,
+      ctrlKey: e.ctrlKey,
+      shiftKey: e.shiftKey,
+      altKey: e.altKey,
+      metaKey: e.metaKey,
+    })
+    if (chord == null) {
+      setCaptureError(
+        'Not a bindable shortcut — use Ctrl+Shift+<letter>, Ctrl+Shift+<digit> or Ctrl+Shift+<ArrowKey> (Meta+, is the open-settings slot). Plain Ctrl+letter and bare keys belong to the terminal.',
+      )
+      return
+    }
+    const outcome = applySettingByKey(shortcutActionKey(captureFor), chord, settings)
+    if (outcome.ok) {
+      onChange(outcome.patch)
+      setCaptureFor(null)
+      setCaptureError(null)
+    } else {
+      setCaptureError(outcome.error.message)
+    }
+  }
+
+  const endCapture = () => {
+    setCaptureFor(null)
+    setCaptureError(null)
+  }
+
+  // One row's Reset (and the bottom Reset-all) go through the same
+  // applySettingByKey contract: 'default' removes the override key, the
+  // patch carries the whole map.
+  const resetAction = (id: ActionId) => {
+    const outcome = applySettingByKey(shortcutActionKey(id), 'default', settings)
+    if (outcome.ok) onChange(outcome.patch)
+  }
 
   // The Windows lid caveat (#95): when the daemon HOLDS the block, its
   // instruction is the long lid how-to — the Core screen shows a short note
@@ -433,6 +522,13 @@ export function SettingsDialog({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
+      // The shortcut capture is the innermost layer: Escape cancels IT
+      // only (the capture input usually handles this first with its own
+      // stopPropagation; the guard covers any path where it did not).
+      if (captureFor != null) {
+        endCapture()
+        return
+      }
       if (sessionDialogOpen) {
         setSessionDialogOpen(false)
         return
@@ -449,7 +545,7 @@ export function SettingsDialog({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose, customOpen, view, sessionDialogOpen])
+  }, [onClose, customOpen, view, sessionDialogOpen, captureFor])
 
   // The Import dropdown (HITL round): open state + close on any press outside
   // it — the same interaction pattern as the header's "+" dropdown.
@@ -1267,6 +1363,26 @@ export function SettingsDialog({
           </button>
         )}
 
+        {/* Shortcuts (v2.2.0, #176): the fifth entry button, the same
+            full-width plain-text pattern — with the keyboard glyph the
+            issue names, the first entry of this row style to carry one.
+            The capture UI, the conflict rules and the resets live on the
+            dedicated screen; opening it replaces the whole settings page. */}
+        {view === 'main' && (
+          <button
+            type="button"
+            className="settings-nav-entry"
+            data-testid="shortcuts-open"
+            aria-label="Shortcuts"
+            onClick={() => setView('shortcuts')}
+          >
+            <span className="settings-nav-entry__glyph" aria-hidden="true">
+              <IconKeyboard />
+            </span>
+            Shortcuts
+          </button>
+        )}
+
         {/* The Storestation view itself (2026-10-02 rework, Adam): the Back
             button, the two switches and the live status line — nothing else,
             the main settings page is fully replaced. Left via Back or
@@ -1922,6 +2038,124 @@ export function SettingsDialog({
               >
                 Aa
               </span>
+            </div>
+          </>
+        )}
+
+        {/* The Shortcuts view itself (v2.2.0, #176): one row per registry
+            action, grouped by the registry's group field. Each row shows
+            the label and the current EFFECTIVE chord (display-normalized),
+            a Change button opening the capture, and a per-row Reset (dead
+            when the action is already on its default); Reset-all at the
+            bottom clears the whole overrides map. Back or Escape returns
+            one level — Escape inside a capture cancels the capture first
+            (one level per press, the dialog's own pattern extended). */}
+        {view === 'shortcuts' && (
+          <>
+            <button
+              type="button"
+              className="settings-nav-entry"
+              data-testid="settings-back"
+              onClick={() => setView('main')}
+            >
+              ← Back
+            </button>
+            <div className="settings-row" data-testid="shortcuts-section">
+              <div className="settings-row__text">
+                <span className="settings-row__label">Keyboard shortcuts</span>
+                <span className="settings-row__description">
+                  Every action's current binding. Rebinding changes the key,
+                  never the modifier family — plain Ctrl+letter and bare keys
+                  stay free for the terminal.
+                </span>
+              </div>
+            </div>
+            {shortcutGroups.map((group) => (
+              <div key={group} className="shortcut-group">
+                <span className="shortcut-group__header">{group}</span>
+                {REGISTRY.filter((entry) => entry.group === group).map((entry) => {
+                  const chord = effectiveShortcuts[entry.id]
+                  const capturing = captureFor === entry.id
+                  const overridden = settings.shortcuts[entry.id] != null
+                  return (
+                    <div
+                      key={entry.id}
+                      className={`shortcut-row${capturing ? ' is-capturing' : ''}`}
+                      data-testid={`shortcut-row-${entry.id}`}
+                    >
+                      <span className="shortcut-row__label">{entry.label}</span>
+                      {capturing && capturePop.mounted ? (
+                        <input
+                          className={`shortcut-capture${capturePop.closing ? ' is-closing' : ''}`}
+                          data-testid="shortcut-capture"
+                          type="text"
+                          readOnly
+                          aria-label={`Press the new shortcut for ${entry.label}`}
+                          placeholder="Press the new shortcut… — Esc to cancel"
+                          autoFocus
+                          onKeyDown={handleCaptureKey}
+                          onBlur={endCapture}
+                        />
+                      ) : (
+                        <>
+                          <kbd
+                            className="shortcut-chord"
+                            data-testid={`shortcut-chord-${entry.id}`}
+                            title={chord}
+                          >
+                            {formatChordDisplay(chord, isMacosPlatform())}
+                          </kbd>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            data-testid={`shortcut-change-${entry.id}`}
+                            onClick={() => {
+                              setCaptureError(null)
+                              setCaptureFor(entry.id)
+                            }}
+                          >
+                            Change
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            data-testid={`shortcut-reset-${entry.id}`}
+                            disabled={!overridden}
+                            onClick={() => resetAction(entry.id)}
+                          >
+                            Reset
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            ))}
+            {captureError != null && (
+              <p className="settings-status settings-status--error" data-testid="shortcut-capture-error">
+                {captureError}
+              </p>
+            )}
+            <div className="settings-row">
+              <div className="settings-row__text">
+                <span className="settings-row__label">Reset all shortcuts</span>
+                <span className="settings-row__description">
+                  Clears every override; every action returns to its default
+                  binding.
+                </span>
+              </div>
+              <div className="settings-import">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  data-testid="shortcut-reset-all"
+                  disabled={Object.keys(settings.shortcuts).length === 0}
+                  onClick={() => onChange({ shortcuts: {} })}
+                >
+                  Reset all
+                </button>
+              </div>
             </div>
           </>
         )}
