@@ -323,12 +323,15 @@ import herdrSessionFixture from './fixtures/herdr-session.json'
 const herdrSessionText = JSON.stringify(herdrSessionFixture)
 
 function renderHerdr(
-  overrides: { onReadSources?: ReturnType<typeof vi.fn>; liveName?: string } = {},
+  overrides: {
+    onReadSources?: () => Promise<{ session: string | null }>
+    liveName?: string
+  } = {},
 ) {
   const onApply = vi.fn()
   const onClose = vi.fn()
   const onReadSources =
-    overrides.onReadSources ?? vi.fn().mockResolvedValue({ session: herdrSessionText })
+    overrides.onReadSources ?? vi.fn(async () => ({ session: herdrSessionText }))
   const liveState = createWorkspace(emptyState, overrides.liveName ?? 'Alpha') as WorkspaceState
   const source = herdrImportSource({ liveState, onReadSources, onApply, onClose })
   const view = render(<ImportWizard source={source} />)
