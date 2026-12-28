@@ -274,6 +274,115 @@ fn settings_set_json_prints_the_set_document() {
     assert!(!saved.notifications_enabled, "the write landed");
 }
 
+// --- shortcut-<id> (#172, v2.2.0) ----------------------------------------------
+
+#[test]
+fn settings_set_shortcut_refusals_name_the_rule_and_persist_nothing() {
+    let store = tempfile::tempdir().unwrap();
+
+    // Junk chord shapes are badParams naming the valid families — in --json
+    // mode as the error object, exit 1.
+    for junk in ["Q", "Ctrl+Q", "Ctrl+Shift+", "ctrl+shift+a", "Ctrl+Shift+AB"] {
+        let (_, stderr, code) = run(store.path(), &["settings", "set", "shortcut-new-workspace", junk, "--desk", "--json"]);
+        assert_eq!(code, Some(1), "{junk}");
+        let err = assert_error_object(&stderr, "badParams");
+        let message = err["message"].as_str().unwrap();
+        assert!(message.contains("Ctrl+Shift+<letter>"), "{junk}: {message}");
+        assert!(message.contains("Meta+,"), "{junk}: {message}");
+    }
+
+    // An unknown action id is refused naming the known ids. (On SET the CLI
+    // classifies it as badParams — "unknown setting" is the KEY-level code;
+    // the refusal message is the contract, and `settings get` of the same
+    // key IS settingNotFound — the neighbor test pins that split.)
+    let (_, stderr, code) = run(store.path(), &["settings", "set", "shortcut-not-an-action", "Ctrl+Shift+D", "--desk", "--json"]);
+    assert_eq!(code, Some(1));
+    let err = assert_error_object(&stderr, "badParams");
+    let message = err["message"].as_str().unwrap();
+    assert!(message.contains("unknown shortcut action \"not-an-action\""), "{message}");
+    assert!(message.contains("open-command-palette"), "{message}");
+
+    // The prose path keeps the same refusal lines.
+    let (_, stderr, code) = run(store.path(), &["config", "set", "shortcut-new-workspace", "Ctrl+Q", "--desk"]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        stderr,
+        "invalid shortcut \"Ctrl+Q\" for new-workspace — use \"default\" or a chord of the form Ctrl+Shift+<letter>, Ctrl+Shift+<digit>, Ctrl+Shift+<ArrowKey> (Meta+, is the open-settings slot)\n"
+    );
+
+    // A chord another action binds is refused naming that action — against
+    // the DEFAULTS: Ctrl+Shift+N is new-workspace's.
+    let (_, stderr, code) = run(store.path(), &["settings", "set", "shortcut-split-vertical", "Ctrl+Shift+N", "--desk", "--json"]);
+    assert_eq!(code, Some(1));
+    let err = assert_error_object(&stderr, "badParams");
+    assert!(
+        err["message"].as_str().unwrap().contains("already bound to new-workspace"),
+        "{err}"
+    );
+
+    // After all the refusals the store never gained a shortcuts entry.
+    let saved = SettingsStore::new(store.path().join("settings.json")).load();
+    assert!(saved.shortcuts.is_empty(), "refused junk never persists");
+}
+
+#[test]
+fn settings_set_shortcut_persists_survives_reload_and_default_clears() {
+    let store = tempfile::tempdir().unwrap();
+
+    let (stdout, stderr, code) = run(store.path(), &["settings", "set", "shortcut-new-workspace", "Ctrl+Shift+D", "--desk", "--json"]);
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    let doc: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(doc["set"]["key"], "shortcut-new-workspace");
+    assert_eq!(doc["set"]["value"], "Ctrl+Shift+D");
+
+    // The wire shape: one JSON object under the bare `shortcuts` key.
+    let saved = std::fs::read_to_string(store.path().join("settings.json")).unwrap();
+    assert!(
+        saved.contains(r#""shortcuts":{"new-workspace":"Ctrl+Shift+D"}"#),
+        "{saved}"
+    );
+
+    // The write survives a reload (a fresh process reads the same chord).
+    let (stdout, _, _) = run(store.path(), &["settings", "get", "shortcut-new-workspace", "--desk", "--json"]);
+    let doc: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(doc["value"], "Ctrl+Shift+D");
+
+    // "default" clears the override — the effective chord falls back to the
+    // registry default and the key leaves the map.
+    let (_, stderr, code) = run(store.path(), &["settings", "set", "shortcut-new-workspace", "default", "--desk", "--json"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let (stdout, _, _) = run(store.path(), &["settings", "get", "shortcut-new-workspace", "--desk", "--json"]);
+    let doc: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(doc["value"], "Ctrl+Shift+N");
+    let saved = SettingsStore::new(store.path().join("settings.json")).load();
+    assert!(saved.shortcuts.is_empty(), "the cleared key left the map");
+}
+
+#[test]
+fn settings_get_shortcut_prints_the_effective_chord() {
+    let store = tempfile::tempdir().unwrap();
+
+    // Defaults, before any override exists.
+    let (stdout, stderr, code) = run(store.path(), &["settings", "get", "shortcut-open-command-palette", "--desk", "--json"]);
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    let doc: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(doc["value"], "Ctrl+Shift+P");
+
+    let (stdout, _, _) = run(store.path(), &["settings", "get", "shortcut-open-settings", "--desk", "--json"]);
+    let doc: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(doc["value"], "Meta+,");
+
+    // An unknown action id: settingNotFound in --json, the v1.6.x prose line
+    // otherwise.
+    let (_, stderr, code) = run(store.path(), &["settings", "get", "shortcut-not-an-action", "--desk", "--json"]);
+    assert_eq!(code, Some(1));
+    assert_error_object(&stderr, "settingNotFound");
+
+    let (_, stderr, code) = run(store.path(), &["config", "get", "shortcut-not-an-action", "--desk"]);
+    assert_eq!(code, Some(1));
+    assert_eq!(stderr, "unknown setting \"shortcut-not-an-action\"\n");
+}
+
 // --- list: the --json document shape ------------------------------------------
 
 #[test]

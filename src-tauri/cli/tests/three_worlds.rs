@@ -634,6 +634,74 @@ fn offline_settings_cover_every_app_domain_key() {
     assert!(err["next"][0].as_str().unwrap().contains("livebar-enabled"), "{err}");
     assert!(err["next"][0].as_str().unwrap().contains("accent"), "{err}");
     assert!(err["next"][0].as_str().unwrap().contains("bg"), "{err}");
+    // #172 (v2.2.0): the enumeration names every shortcut-<id> key too.
+    let enumeration = err["next"][0].as_str().unwrap();
+    for key in [
+        "shortcut-new-workspace",
+        "shortcut-new-tab",
+        "shortcut-next-workspace",
+        "shortcut-prev-workspace",
+        "shortcut-split-horizontal",
+        "shortcut-split-vertical",
+        "shortcut-close-panel",
+        "shortcut-toggle-zoom",
+        "shortcut-jump-to-unread",
+        "shortcut-open-command-palette",
+        "shortcut-open-settings",
+    ] {
+        assert!(enumeration.contains(key), "{key} missing from: {enumeration}");
+    }
+}
+
+// --- offline shortcut keys (#172, v2.2.0): the CLI↔store contract ------------
+
+#[test]
+fn offline_shortcut_settings_round_trip_default_clears_and_refuse() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // A valid chord persists and survives a reload (a fresh process reads
+    // the store); `settings get` prints the EFFECTIVE chord.
+    let (_, stderr, code) = run(dir.path(), &["settings", "set", "shortcut-split-vertical", "Ctrl+Shift+Q", "--desk", "--json"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let (stdout, _, _) = run(dir.path(), &["settings", "get", "shortcut-split-vertical", "--desk", "--json"]);
+    let doc: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(doc["value"], "Ctrl+Shift+Q");
+    let saved = std::fs::read_to_string(dir.path().join("settings.json")).unwrap();
+    assert!(
+        saved.contains(r#""shortcuts":{"split-vertical":"Ctrl+Shift+Q"}"#),
+        "the wire key persists: {saved}"
+    );
+
+    // Setting the action's own chord again is not a conflict.
+    let (_, stderr, code) = run(dir.path(), &["settings", "set", "shortcut-split-vertical", "Ctrl+Shift+Q", "--desk"]);
+    assert_eq!(code, Some(0), "{stderr}");
+
+    // A chord another action binds is refused NAMING it — split-vertical is
+    // overridden to Q, so Q is taken; its old default E is free again.
+    let (_, stderr, code) = run(dir.path(), &["settings", "set", "shortcut-jump-to-unread", "Ctrl+Shift+Q", "--desk"]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("already bound to split-vertical"), "{stderr}");
+    let (_, stderr, code) = run(dir.path(), &["settings", "set", "shortcut-jump-to-unread", "Ctrl+Shift+E", "--desk"]);
+    assert_eq!(code, Some(0), "the freed default chord binds: {stderr}");
+
+    // Junk shapes and unknown ids are refused.
+    let (_, _, code) = run(dir.path(), &["settings", "set", "shortcut-close-panel", "Ctrl+W", "--desk"]);
+    assert_eq!(code, Some(1), "junk is refused on SET");
+    let (_, _, code) = run(dir.path(), &["settings", "set", "shortcut-nope", "Ctrl+Shift+D", "--desk"]);
+    assert_eq!(code, Some(1), "an unknown action id is refused");
+
+    // "default" clears the override; the effective chord falls back.
+    let (_, stderr, code) = run(dir.path(), &["settings", "set", "shortcut-split-vertical", "default", "--desk"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let (stdout, _, _) = run(dir.path(), &["settings", "get", "shortcut-split-vertical", "--desk", "--json"]);
+    let doc: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(doc["value"], "Ctrl+Shift+E", "the registry default again");
+
+    // A default chord prints before ANY override exists (a fresh store).
+    let fresh = tempfile::tempdir().unwrap();
+    let (stdout, _, _) = run(fresh.path(), &["settings", "get", "shortcut-new-workspace", "--desk", "--json"]);
+    let doc: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(doc["value"], "Ctrl+Shift+N");
 }
 
 // --- the stale-socket path still cleans up -------------------------------------

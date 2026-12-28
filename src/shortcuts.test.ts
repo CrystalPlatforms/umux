@@ -201,3 +201,162 @@ describe('activeTagOf', () => {
     expect(activeTagOf(null)).toBeNull()
   })
 })
+
+// --- v2.2.0 (#173/#174): the registry table + the bindings-aware matcher -----
+//
+// Since #173 the chord table LIVES in the registry; #174 made matchShortcut
+// read an EFFECTIVE table (settings overrides merged over the registry
+// defaults). Contracts pinned here:
+//  - DEFAULT EQUIVALENCE: with no overrides ({}), the matcher answers
+//    byte-identically to pre-2.2.0 — the existing suite above already pins
+//    every default case without the argument; the explicit-{} pass below
+//    proves the argument path IS the default path.
+//  - OVERRIDES: a rebound chord matches, the OLD chord falls through, every
+//    other action keeps its chord; junk overrides (unknown ids, malformed
+//    chords) change nothing.
+//  - THE macOS ALIAS (plan decision 3): Cmd+Shift+P ALSO opens the palette
+//    while its effective binding is still the default Ctrl+Shift+P — on
+//    macOS ONLY, only for P, only while the default stands.
+
+describe('matchShortcut with overrides (bindings-aware, #174)', () => {
+  const cs = { ctrlKey: true, shiftKey: true }
+
+  it('an explicit empty override map IS the default behavior', () => {
+    // Every default chord fires identically with {} — the equivalence pass
+    // over the full table.
+    const cases: Array<[string, string | null]> = [
+      ['n', 'new-workspace'],
+      ['t', 'new-tab'],
+      ['h', 'split-horizontal'],
+      ['e', 'split-vertical'],
+      ['w', 'close-panel'],
+      ['z', 'toggle-zoom'],
+      ['u', 'jump-to-unread'],
+      ['ArrowRight', 'next-workspace'],
+      ['ArrowLeft', 'prev-workspace'],
+      ['x', null], // unclaimed letter still falls through
+      ['v', null], // V stays free (the paste chord)
+    ]
+    for (const [key, expected] of cases) {
+      expect(matchShortcut(ev(key, cs), {})).toBe(expected)
+    }
+    expect(matchShortcut(ev(',', { metaKey: true }), {})).toBe('open-settings')
+    // ...and the suppression rules hold identically.
+    expect(matchShortcut(ev('n', { ...cs, activeTag: 'INPUT' }), {})).toBeNull()
+    expect(matchShortcut(ev('n', { ...cs, altKey: true }), {})).toBeNull()
+  })
+
+  it('a rebound chord matches; the OLD chord falls through to the terminal', () => {
+    const overrides = { 'split-vertical': 'Ctrl+Shift+Q' }
+    expect(matchShortcut(ev('q', cs), overrides)).toBe('split-vertical')
+    expect(matchShortcut(ev('e', cs), overrides)).toBeNull()
+    // Q's previous tenant: nothing — Q was free before.
+    expect(matchShortcut(ev('q', cs), {})).toBeNull()
+  })
+
+  it("rebinding one action leaves every other action's chord intact", () => {
+    const overrides = { 'new-workspace': 'Ctrl+Shift+D' }
+    expect(matchShortcut(ev('d', cs), overrides)).toBe('new-workspace')
+    expect(matchShortcut(ev('n', cs), overrides)).toBeNull()
+    expect(matchShortcut(ev('t', cs), overrides)).toBe('new-tab')
+    expect(matchShortcut(ev('ArrowRight', cs), overrides)).toBe('next-workspace')
+  })
+
+  it('an arrow override rebinds the arrow table', () => {
+    const overrides = { 'next-workspace': 'Ctrl+Shift+ArrowDown' }
+    expect(matchShortcut(ev('ArrowDown', cs), overrides)).toBe('next-workspace')
+    expect(matchShortcut(ev('ArrowRight', cs), overrides)).toBeNull()
+    expect(matchShortcut(ev('ArrowLeft', cs), overrides)).toBe('prev-workspace')
+  })
+
+  it('the settings slot rebinds like any other', () => {
+    // Meta+, stays where it is by default…
+    expect(matchShortcut(ev(',', { metaKey: true }), { 'open-settings': 'Meta+,' })).toBe(
+      'open-settings',
+    )
+    // …and the ONLY grammar shape that slot holds is Meta-only comma: the
+    // matcher's own modifier gate rejects anything else before the table does.
+    expect(matchShortcut(ev('a', { metaKey: true, ctrlKey: true, shiftKey: true }))).toBeNull()
+  })
+
+  it('junk overrides (unknown ids, malformed chords) change nothing', () => {
+    const junk = {
+      'not-an-action': 'Ctrl+Shift+D',
+      'close-panel': 'Ctrl+W', // malformed — dropped
+      'toggle-zoom': 5 as unknown as string, // non-string — dropped
+    }
+    expect(matchShortcut(ev('d', cs), junk)).toBeNull()
+    expect(matchShortcut(ev('w', cs), junk)).toBe('close-panel') // still default
+    expect(matchShortcut(ev('z', cs), junk)).toBe('toggle-zoom')
+  })
+
+  it('the AC3 modifier gate is unchanged under overrides', () => {
+    const overrides = { 'split-vertical': 'Ctrl+Shift+Q' }
+    // Plain Ctrl+Q stays the terminal's, overridden action or not.
+    expect(matchShortcut(ev('q', { ctrlKey: true }), overrides)).toBeNull()
+    expect(matchShortcut(ev('q', { ...cs, altKey: true }), overrides)).toBeNull()
+    expect(matchShortcut(ev('q', { ...cs, activeTag: 'INPUT' }), overrides)).toBeNull()
+  })
+})
+
+describe('matchShortcut: the macOS Cmd+Shift+P alias (decision 3)', () => {
+  // The alias reads navigator.platform through isMacosPlatform(); jsdom
+  // reports no platform, so each test pins the platform it needs (the
+  // SettingsDialog suite's stub pattern), restoring it after.
+  const withPlatform = (value: string, fn: () => void) => {
+    Object.defineProperty(window.navigator, 'platform', { value, configurable: true })
+    try {
+      fn()
+    } finally {
+      delete (window.navigator as { platform?: string }).platform
+    }
+  }
+
+  const cmdShiftP = {
+    key: 'p',
+    ctrlKey: false,
+    shiftKey: true,
+    altKey: false,
+    metaKey: true,
+    activeTag: 'BODY',
+  }
+
+  it('on macOS Cmd+Shift+P ALSO opens the palette while the default stands', () => {
+    withPlatform('MacIntel', () => {
+      expect(matchShortcut(cmdShiftP)).toBe('open-command-palette')
+      // …with the default explicitly re-saved — the EFFECTIVE chord is what
+      // gates the alias, not the absence of an override.
+      expect(
+        matchShortcut(cmdShiftP, { 'open-command-palette': 'Ctrl+Shift+P' }),
+      ).toBe('open-command-palette')
+    })
+  })
+
+  it('the alias dies once the palette is rebound away from Ctrl+Shift+P', () => {
+    withPlatform('MacIntel', () => {
+      expect(
+        matchShortcut(cmdShiftP, { 'open-command-palette': 'Ctrl+Shift+Q' }),
+      ).toBeNull()
+    })
+  })
+
+  it('the alias is macOS-ONLY — elsewhere Cmd+Shift+P falls through', () => {
+    withPlatform('Win32', () => {
+      expect(matchShortcut(cmdShiftP)).toBeNull()
+    })
+    withPlatform('Linux x86_64', () => {
+      expect(matchShortcut(cmdShiftP)).toBeNull()
+    })
+  })
+
+  it('the alias is P-ONLY and refuses foreign modifiers', () => {
+    withPlatform('MacIntel', () => {
+      // Other letters keep falling through under Cmd+Shift.
+      expect(matchShortcut(ev('n', { shiftKey: true, metaKey: true }))).toBeNull()
+      expect(matchShortcut(ev('p', { shiftKey: true, metaKey: true, ctrlKey: true }))).toBeNull()
+      expect(matchShortcut(ev('p', { shiftKey: true, metaKey: true, altKey: true }))).toBeNull()
+      // Text fields suppress it like every other shortcut.
+      expect(matchShortcut({ ...cmdShiftP, activeTag: 'INPUT' })).toBeNull()
+    })
+  })
+})

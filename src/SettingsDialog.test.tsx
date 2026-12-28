@@ -2036,3 +2036,256 @@ describe('SettingsDialog: the "from herdr" import entry (#65, v2.1.0)', () => {
     }
   })
 })
+
+// --- v2.2.0 (#176): the Shortcuts view — the shortcut editor ------------------
+//
+// The dedicated screen behind the main page's keyboard entry: one row per
+// REGISTRY action grouped by the registry's group field, the EFFECTIVE
+// chord per row, a Change button opening the capture ("Press the new
+// shortcut… — Esc to cancel"), per-row Reset (dead at default) and Reset
+// all. Behavior pinned here (the editor half of the PRD's completeness
+// check; the palette half lives in CommandPaletteDialog.test.tsx):
+//  - the view lists EVERY registry action, grouped, initially all defaults;
+//  - a legal capture applies through applySettingByKey (the patch carries
+//    the whole map) and the row shows the new chord once the parent applies;
+//  - an illegal shape is refused naming the rule and the capture STAYS;
+//  - a conflict is refused naming the other action, nothing applied;
+//  - Escape cancels the capture only (the view's Escape is BACK, one level
+//    per press — the capture is the innermost layer);
+//  - Reset and Reset-all go through the same patch contract.
+import { REGISTRY, DEFAULT_BINDINGS } from './actionRegistry'
+
+describe('SettingsDialog: Shortcuts view (#176, v2.2.0)', () => {
+  const renderShortcuts = (
+    settings = defaultSettings,
+  ) => {
+    const onChange = vi.fn()
+    const view = render(
+      <SettingsDialog settings={settings} onChange={onChange} onClose={() => {}} />,
+    )
+    fireEvent.click(view.getByTestId('shortcuts-open'))
+    return { ...view, onChange }
+  }
+
+  it('the entry button opens the dedicated screen; Back returns to main', () => {
+    const { getByTestId, queryByTestId } = render(
+      <SettingsDialog settings={defaultSettings} onChange={() => {}} onClose={() => {}} />,
+    )
+    expect(queryByTestId('shortcuts-section')).toBeNull()
+
+    fireEvent.click(getByTestId('shortcuts-open'))
+
+    expect(getByTestId('settings-back')).toBeTruthy()
+    expect(getByTestId('shortcuts-section')).toBeTruthy()
+    // The screen REPLACES the settings page (the accent/livebar pattern).
+    expect(queryByTestId('toggle-notifications')).toBeNull()
+
+    fireEvent.click(getByTestId('settings-back'))
+    expect(queryByTestId('shortcuts-section')).toBeNull()
+    expect(getByTestId('toggle-notifications')).toBeTruthy()
+  })
+
+  it('lists EVERY registry action grouped by the registry groups (completeness)', () => {
+    const { getByTestId } = renderShortcuts()
+    for (const entry of REGISTRY) {
+      expect(getByTestId(`shortcut-row-${entry.id}`)).toBeTruthy()
+    }
+    const headers = Array.from(
+      document.querySelectorAll('.shortcut-group__header'),
+    ).map((el) => el.textContent)
+    expect(headers).toEqual(['Workspace', 'Panels', 'Navigation', 'App'])
+    // Rows appear grouped, in registry order within each group.
+    const rowIds = Array.from(document.querySelectorAll('.shortcut-row')).map(
+      (el) => el.getAttribute('data-testid'),
+    )
+    expect(rowIds).toEqual(REGISTRY.map((e) => `shortcut-row-${e.id}`))
+  })
+
+  it('initially shows every DEFAULT binding (the effective table with no overrides)', () => {
+    const { getByTestId } = renderShortcuts()
+    for (const [id, chord] of Object.entries(DEFAULT_BINDINGS)) {
+      expect(getByTestId(`shortcut-chord-${id}`).textContent).toBe(chord)
+    }
+  })
+
+  it('shows the SAVED overrides as the effective chords, Reset armed only for them', () => {
+    const { getByTestId } = renderShortcuts({
+      ...defaultSettings,
+      shortcuts: { 'split-vertical': 'Ctrl+Shift+Q' },
+    })
+    expect(getByTestId('shortcut-chord-split-vertical').textContent).toBe('Ctrl+Shift+Q')
+    expect(getByTestId('shortcut-chord-split-horizontal').textContent).toBe('Ctrl+Shift+H')
+    expect(getByTestId('shortcut-reset-split-vertical').hasAttribute('disabled')).toBe(false)
+    expect(getByTestId('shortcut-reset-split-horizontal').hasAttribute('disabled')).toBe(true)
+  })
+
+  it('Change opens the capture ("Press the new shortcut…"), replacing the chord chip', () => {
+    const { getByTestId, queryByTestId } = renderShortcuts()
+    fireEvent.click(getByTestId('shortcut-change-split-vertical'))
+    const capture = getByTestId('shortcut-capture')
+    expect(capture.getAttribute('placeholder')).toMatch(/Press the new shortcut/i)
+    expect(capture.getAttribute('placeholder')).toMatch(/Esc to cancel/i)
+    // The row is in capture mode: its chip and Change button are gone.
+    expect(queryByTestId('shortcut-chord-split-vertical')).toBeNull()
+    expect(queryByTestId('shortcut-change-split-vertical')).toBeNull()
+    // Other rows keep theirs.
+    expect(getByTestId('shortcut-chord-split-horizontal')).toBeTruthy()
+  })
+
+  it('a legal capture applies through applySettingByKey: patch carries the WHOLE map', () => {
+    const current = { ...defaultSettings, shortcuts: { 'new-tab': 'Ctrl+Shift+R' } }
+    const { getByTestId, onChange } = renderShortcuts(current)
+    fireEvent.click(getByTestId('shortcut-change-split-vertical'))
+    fireEvent.keyDown(getByTestId('shortcut-capture'), {
+      key: 'q',
+      ctrlKey: true,
+      shiftKey: true,
+    })
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(onChange).toHaveBeenCalledWith({
+      shortcuts: { 'new-tab': 'Ctrl+Shift+R', 'split-vertical': 'Ctrl+Shift+Q' },
+    })
+  })
+
+  it('after the parent applies, the row shows the NEW chord (the parent-recompute)', () => {
+    const { getByTestId, rerender } = renderShortcuts()
+    fireEvent.click(getByTestId('shortcut-change-split-vertical'))
+    fireEvent.keyDown(getByTestId('shortcut-capture'), {
+      key: 'q',
+      ctrlKey: true,
+      shiftKey: true,
+    })
+    rerender(
+      <SettingsDialog
+        settings={{ ...defaultSettings, shortcuts: { 'split-vertical': 'Ctrl+Shift+Q' } }}
+        onChange={() => {}}
+        onClose={() => {}}
+      />,
+    )
+    expect(getByTestId('shortcut-chord-split-vertical').textContent).toBe('Ctrl+Shift+Q')
+  })
+
+  it('an illegal shape is REFUSED naming the rule, and the capture STAYS open', () => {
+    const { getByTestId, queryByTestId, onChange } = renderShortcuts()
+    fireEvent.click(getByTestId('shortcut-change-split-vertical'))
+    // Plain Ctrl+S — the terminal's key.
+    fireEvent.keyDown(getByTestId('shortcut-capture'), {
+      key: 's',
+      ctrlKey: true,
+      shiftKey: false,
+    })
+    const error = getByTestId('shortcut-capture-error')
+    expect(error.textContent).toContain('Not a bindable shortcut')
+    expect(error.textContent).toContain('Ctrl+Shift+<letter>')
+    expect(onChange).not.toHaveBeenCalled()
+    // The capture is still open (the user picks a free chord, cancels or resets).
+    expect(queryByTestId('shortcut-capture')).toBeTruthy()
+  })
+
+  it('a bare key is refused the same way', () => {
+    const { getByTestId, onChange } = renderShortcuts()
+    fireEvent.click(getByTestId('shortcut-change-new-workspace'))
+    fireEvent.keyDown(getByTestId('shortcut-capture'), { key: 'k' })
+    expect(onChange).not.toHaveBeenCalled()
+    expect(getByTestId('shortcut-capture-error').textContent).toContain('Not a bindable shortcut')
+  })
+
+  it('a conflicting chord is REFUSED naming the other action and NOT applied', () => {
+    const { getByTestId, onChange } = renderShortcuts()
+    // Ctrl+Shift+N is new-workspace's default — taken.
+    fireEvent.click(getByTestId('shortcut-change-split-vertical'))
+    fireEvent.keyDown(getByTestId('shortcut-capture'), {
+      key: 'n',
+      ctrlKey: true,
+      shiftKey: true,
+    })
+    const error = getByTestId('shortcut-capture-error')
+    expect(error.textContent).toContain('already bound to new-workspace')
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('a conflict against a SAVED override names that action too', () => {
+    const { getByTestId, onChange } = renderShortcuts({
+      ...defaultSettings,
+      shortcuts: { 'close-panel': 'Ctrl+Shift+Q' },
+    })
+    fireEvent.click(getByTestId('shortcut-change-jump-to-unread'))
+    fireEvent.keyDown(getByTestId('shortcut-capture'), {
+      key: 'q',
+      ctrlKey: true,
+      shiftKey: true,
+    })
+    expect(getByTestId('shortcut-capture-error').textContent).toContain('already bound to close-panel')
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('Escape during capture cancels ONLY the capture (the view stays)', () => {
+    const { getByTestId, queryByTestId, onChange } = renderShortcuts()
+    fireEvent.click(getByTestId('shortcut-change-split-vertical'))
+    fireEvent.keyDown(getByTestId('shortcut-capture'), { key: 'Escape' })
+    // One level per press: the capture ended, the shortcuts view and the
+    // dialog itself are untouched.
+    expect(getByTestId('shortcuts-section')).toBeTruthy()
+    expect(onChange).not.toHaveBeenCalled()
+    // The capture input is on its way out (popPresence hold) — either still
+    // mounted with .is-closing or already unmounted, never interactable.
+    const capture = queryByTestId('shortcut-capture')
+    if (capture != null) expect(capture.className).toContain('is-closing')
+  })
+
+  it('a refused capture followed by a legal one recovers: error clears, patch applies', () => {
+    const { getByTestId, onChange } = renderShortcuts()
+    fireEvent.click(getByTestId('shortcut-change-split-vertical'))
+    fireEvent.keyDown(getByTestId('shortcut-capture'), { key: 's', ctrlKey: true })
+    expect(getByTestId('shortcut-capture-error')).toBeTruthy()
+    fireEvent.keyDown(getByTestId('shortcut-capture'), {
+      key: 'q',
+      ctrlKey: true,
+      shiftKey: true,
+    })
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(onChange).toHaveBeenCalledWith({
+      shortcuts: { 'split-vertical': 'Ctrl+Shift+Q' },
+    })
+  })
+
+  it('Reset removes exactly that override through the same contract', () => {
+    const current = {
+      ...defaultSettings,
+      shortcuts: { 'split-vertical': 'Ctrl+Shift+Q', 'new-tab': 'Ctrl+Shift+R' },
+    }
+    const { getByTestId, onChange } = renderShortcuts(current)
+    fireEvent.click(getByTestId('shortcut-reset-split-vertical'))
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(onChange).toHaveBeenCalledWith({
+      shortcuts: { 'new-tab': 'Ctrl+Shift+R' },
+    })
+  })
+
+  it('Reset all clears the whole map in one patch', () => {
+    const { getByTestId, onChange } = renderShortcuts({
+      ...defaultSettings,
+      shortcuts: { 'split-vertical': 'Ctrl+Shift+Q' },
+    })
+    expect(getByTestId('shortcut-reset-all').hasAttribute('disabled')).toBe(false)
+    fireEvent.click(getByTestId('shortcut-reset-all'))
+    expect(onChange).toHaveBeenCalledWith({ shortcuts: {} })
+  })
+
+  it('Reset all is dead when every action is on its default', () => {
+    const { getByTestId, onChange } = renderShortcuts()
+    expect(getByTestId('shortcut-reset-all').hasAttribute('disabled')).toBe(true)
+    fireEvent.click(getByTestId('shortcut-reset-all'))
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('a rebinding survives a dialog close/reopen (the parent-held settings)', () => {
+    const { getByTestId } = renderShortcuts({
+      ...defaultSettings,
+      shortcuts: { 'split-vertical': 'Ctrl+Shift+Q' },
+    })
+    // The unit-level persistence (the settings reload round-trip) is pinned
+    // in settings.test.ts; here: a fresh dialog mounts reading the SAME map.
+    expect(getByTestId('shortcut-chord-split-vertical').textContent).toBe('Ctrl+Shift+Q')
+  })
+})

@@ -15,6 +15,7 @@
 
 import { describe, it, expect } from 'vitest'
 import { coerceSettings, defaultSettings, type Settings } from './settings'
+import { SHORTCUT_ACTIONS } from './actionRegistry'
 
 describe('coerceSettings', () => {
   it('fills a pre-#43 payload (no portsTooltipEnabled key) with the default ON', () => {
@@ -673,5 +674,269 @@ describe('the bg key (#166, v2.1.0 PO round 3)', () => {
     expect(readSettingByKey(s, 'bg')).toBe('#112233')
     expect(readSettingByKey({ ...s, bg: 'default' }, 'bg')).toBe('default')
     expect(readAllSettings(s)['bg']).toBe('#112233')
+  })
+})
+
+// --- v2.2.0 (#172/#174): the shortcuts map + the shortcut-<id> keys -----------
+//
+// The FIRST map-valued settings field. The wire shape is ONE JSON object
+// under `shortcuts` (action id -> canonical chord) on both sides. LOAD is
+// junk-tolerant PER ENTRY (coerceShortcuts mirrors the Rust
+// coerce_shortcuts_value): an unknown id or a chord failing the shared
+// grammar drops ALONE — one bad entry never poisons the map. SET is strict
+// through applySettingByKey('shortcut-<id>', …): 'default' clears the
+// override, a valid chord persists (only after the conflict check passes),
+// junk is refused naming the valid families, an unknown action id is
+// refused naming the known ids, and a chord another action already binds
+// is refused naming that action (decision 5 — the CLI's twin).
+
+describe('coerceShortcuts / the shortcuts field (v2.2.0)', () => {
+  it('the default is {} — every action on its registry default', () => {
+    expect(defaultSettings.shortcuts).toEqual({})
+    expect(coerceSettings({}).shortcuts).toEqual({})
+    expect(coerceSettings({ shortcuts: {} }).shortcuts).toEqual({})
+  })
+
+  it('a pre-v2.2.0 file (no shortcuts key) loads unchanged', () => {
+    const loaded = coerceSettings({
+      notificationsEnabled: false,
+      accent: '#2f7d52',
+      bg: '#112233',
+    })
+    expect(loaded.shortcuts).toEqual({})
+    expect(loaded.notificationsEnabled).toBe(false)
+    expect(loaded.accent).toBe('#2f7d52')
+    expect(loaded.bg).toBe('#112233')
+  })
+
+  it('a non-object shortcuts value loads as {} (never a crash)', () => {
+    for (const junk of [5, 'x', [], null, true]) {
+      expect(coerceSettings({ shortcuts: junk }).shortcuts, JSON.stringify(String(junk))).toEqual({})
+    }
+  })
+
+  it('valid entries survive the load verbatim', () => {
+    expect(
+      coerceSettings({
+        shortcuts: {
+          'new-workspace': 'Ctrl+Shift+D',
+          'split-vertical': 'Ctrl+Shift+Q',
+          'open-settings': 'Meta+,',
+        },
+      }).shortcuts,
+    ).toEqual({
+      'new-workspace': 'Ctrl+Shift+D',
+      'split-vertical': 'Ctrl+Shift+Q',
+      'open-settings': 'Meta+,',
+    })
+  })
+
+  it('junk drops PER ENTRY: the bad entry alone, the others survive', () => {
+    const loaded = coerceSettings({
+      shortcuts: {
+        'new-workspace': 'Ctrl+Shift+D', // valid — survives
+        'not-an-action': 'Ctrl+Shift+D', // unknown id — dropped
+        'close-panel': 'Ctrl+W', // malformed chord — dropped
+        'toggle-zoom': 'ctrl+shift+z', // wrong case — dropped
+        'jump-to-unread': 'Ctrl+Shift+U', // valid — survives
+      },
+    })
+    expect(loaded.shortcuts).toEqual({
+      'new-workspace': 'Ctrl+Shift+D',
+      'jump-to-unread': 'Ctrl+Shift+U',
+    })
+  })
+
+  it('a non-string chord value drops alone', () => {
+    expect(
+      coerceSettings({ shortcuts: { 'close-panel': 42, 'new-tab': 'Ctrl+Shift+T' } }).shortcuts,
+    ).toEqual({ 'new-tab': 'Ctrl+Shift+T' })
+  })
+
+  it('one junk shortcuts field never resets the other settings', () => {
+    const loaded = coerceSettings({
+      notificationsEnabled: false,
+      sidebarWidth: 312,
+      shortcuts: 7,
+    })
+    expect(loaded.shortcuts).toEqual({})
+    expect(loaded.notificationsEnabled).toBe(false)
+    expect(loaded.sidebarWidth).toBe(312)
+  })
+})
+
+describe('the shortcut-<id> keys (v2.2.0): applySettingByKey', () => {
+  it('every registry action has its key in the SETTING_KEYS mapping', () => {
+    for (const id of SHORTCUT_ACTIONS) expect(SETTING_KEYS).toContain(`shortcut-${id}`)
+    // …and nothing else smuggles in under the prefix.
+    const shortcutKeys = SETTING_KEYS.filter((k) => k.startsWith('shortcut-'))
+    expect(shortcutKeys).toHaveLength(SHORTCUT_ACTIONS.length)
+  })
+
+  it('a valid chord persists — the patch carries the WHOLE map', () => {
+    const out = applySettingByKey('shortcut-split-vertical', 'Ctrl+Shift+Q')
+    expect(out).toEqual({
+      ok: true,
+      patch: { shortcuts: { 'split-vertical': 'Ctrl+Shift+Q' } },
+      value: 'Ctrl+Shift+Q',
+    })
+  })
+
+  it('a set merges with the OTHER saved overrides (rebuilt from current)', () => {
+    const current = {
+      ...defaultSettings,
+      shortcuts: { 'close-panel': 'Ctrl+Shift+Q' },
+    }
+    const out = applySettingByKey('shortcut-new-workspace', 'Ctrl+Shift+D', current)
+    expect(out.ok).toBe(true)
+    if (out.ok) {
+      expect(out.patch.shortcuts).toEqual({
+        'close-panel': 'Ctrl+Shift+Q',
+        'new-workspace': 'Ctrl+Shift+D',
+      })
+    }
+  })
+
+  it('the chord value is trimmed — CLI hand-typed spaces still land strict', () => {
+    const out = applySettingByKey('shortcut-new-tab', '  Ctrl+Shift+R  ')
+    expect(out.ok).toBe(true)
+    if (out.ok) expect(out.patch.shortcuts).toEqual({ 'new-tab': 'Ctrl+Shift+R' })
+  })
+
+  it('"default" clears the override — only that action\'s key leaves the map', () => {
+    const current = {
+      ...defaultSettings,
+      shortcuts: { 'new-workspace': 'Ctrl+Shift+D', 'close-panel': 'Ctrl+Shift+Q' },
+    }
+    const out = applySettingByKey('shortcut-new-workspace', 'default', current)
+    expect(out).toEqual({
+      ok: true,
+      patch: { shortcuts: { 'close-panel': 'Ctrl+Shift+Q' } },
+      value: 'default',
+    })
+    // Clearing an action with no override is a harmless no-op patch.
+    const out2 = applySettingByKey('shortcut-new-tab', 'default', current)
+    expect(out2.ok).toBe(true)
+    if (out2.ok) expect(out2.patch.shortcuts).toEqual(current.shortcuts)
+  })
+
+  it('junk shapes are REFUSED naming the valid families (strict on SET)', () => {
+    for (const junk of ['Q', 'Ctrl+Q', 'Ctrl+Shift+', 'ctrl+shift+a', 'Ctrl+Shift+AB', 'Alt+Shift+Q', '']) {
+      const out = applySettingByKey('shortcut-new-workspace', junk)
+      expect(out.ok, JSON.stringify(junk)).toBe(false)
+      if (!out.ok) {
+        expect(out.error.code).toBe('badParams')
+        expect(out.error.message).toContain('Ctrl+Shift+<letter>')
+        expect(out.error.message).toContain('Ctrl+Shift+<digit>')
+        expect(out.error.message).toContain('Ctrl+Shift+<ArrowKey>')
+        expect(out.error.message).toContain('Meta+,')
+      }
+    }
+  })
+
+  it('an unknown action id is REFUSED naming the known ids', () => {
+    const out = applySettingByKey('shortcut-not-an-action', 'Ctrl+Shift+D')
+    expect(out.ok).toBe(false)
+    if (!out.ok) {
+      expect(out.error.code).toBe('settingNotFound')
+      expect(out.error.message).toContain('unknown shortcut action "not-an-action"')
+      for (const id of SHORTCUT_ACTIONS) expect(out.error.message).toContain(id)
+    }
+  })
+
+  it('a chord another action binds is REFUSED naming that action (decision 5)', () => {
+    // Against the DEFAULTS: Ctrl+Shift+N belongs to new-workspace.
+    const out = applySettingByKey('shortcut-split-vertical', 'Ctrl+Shift+N')
+    expect(out.ok).toBe(false)
+    if (!out.ok) {
+      expect(out.error.code).toBe('badParams')
+      expect(out.error.message).toContain('"Ctrl+Shift+N" is already bound to new-workspace')
+    }
+    // Against an OVERRIDE: close-panel rebound to Q makes Q taken everywhere.
+    const current = {
+      ...defaultSettings,
+      shortcuts: { 'close-panel': 'Ctrl+Shift+Q' },
+    }
+    const out2 = applySettingByKey('shortcut-jump-to-unread', 'Ctrl+Shift+Q', current)
+    expect(out2.ok).toBe(false)
+    if (!out2.ok) expect(out2.error.message).toContain('already bound to close-panel')
+  })
+
+  it('re-saving an action its own chord is NOT a conflict', () => {
+    const current = {
+      ...defaultSettings,
+      shortcuts: { 'split-vertical': 'Ctrl+Shift+Q' },
+    }
+    const out = applySettingByKey('shortcut-split-vertical', 'Ctrl+Shift+Q', current)
+    expect(out.ok).toBe(true)
+  })
+
+  it('the Meta+, slot conflicts like any other chord', () => {
+    const out = applySettingByKey('shortcut-new-tab', 'Meta+,')
+    expect(out.ok).toBe(false)
+    if (!out.ok) expect(out.error.message).toContain('already bound to open-settings')
+  })
+
+  it('a refused shortcut SET persists nothing — accent/bg untouched', () => {
+    const current = {
+      ...defaultSettings,
+      accent: '#2f7d52',
+      bg: '#112233',
+      shortcuts: { 'new-tab': 'Ctrl+Shift+T' },
+    }
+    // Ctrl+Shift+T is new-tab's SAVED override — taken.
+    const out = applySettingByKey('shortcut-new-workspace', 'Ctrl+Shift+T', current)
+    expect(out.ok).toBe(false)
+    if (!out.ok) {
+      // The patch is absent on a refusal — nothing to apply.
+      expect(out.error.code).toBe('badParams')
+      expect(out.error.message).toContain('already bound to new-tab')
+    }
+    // And the shortcut patch itself never carries the color fields.
+    const okOut = applySettingByKey('shortcut-new-workspace', 'Ctrl+Shift+D', current)
+    expect(okOut.ok).toBe(true)
+    if (okOut.ok) {
+      expect(okOut.patch.accent).toBeUndefined()
+      expect(okOut.patch.bg).toBeUndefined()
+      // The saved overrides survive a refused-then-accepted sequence.
+      expect(okOut.patch.shortcuts).toEqual({
+        'new-tab': 'Ctrl+Shift+T',
+        'new-workspace': 'Ctrl+Shift+D',
+      })
+    }
+  })
+})
+
+describe('the shortcut-<id> keys (v2.2.0): readSettingByKey', () => {
+  it('reads the EFFECTIVE chord: the override when saved, else the default', () => {
+    // Defaults.
+    expect(readSettingByKey(defaultSettings, 'shortcut-new-workspace')).toBe('Ctrl+Shift+N')
+    expect(readSettingByKey(defaultSettings, 'shortcut-open-command-palette')).toBe('Ctrl+Shift+P')
+    expect(readSettingByKey(defaultSettings, 'shortcut-open-settings')).toBe('Meta+,')
+    expect(readSettingByKey(defaultSettings, 'shortcut-next-workspace')).toBe('Ctrl+Shift+ArrowRight')
+    // Overrides.
+    const s = {
+      ...defaultSettings,
+      shortcuts: { 'new-workspace': 'Ctrl+Shift+D', 'open-settings': 'Meta+,' },
+    }
+    expect(readSettingByKey(s, 'shortcut-new-workspace')).toBe('Ctrl+Shift+D')
+    expect(readSettingByKey(s, 'shortcut-close-panel')).toBe('Ctrl+Shift+W')
+  })
+
+  it('an unknown action id reads as null (the caller answers settingNotFound)', () => {
+    expect(readSettingByKey(defaultSettings, 'shortcut-not-an-action')).toBeNull()
+  })
+
+  it('readAllSettings covers every shortcut key with the effective chords', () => {
+    const all = readAllSettings({
+      ...defaultSettings,
+      shortcuts: { 'new-workspace': 'Ctrl+Shift+D' },
+    })
+    for (const id of SHORTCUT_ACTIONS) {
+      const key = `shortcut-${id}`
+      expect(key in all, key).toBe(true)
+    }
+    expect(all['shortcut-new-workspace']).toBe('Ctrl+Shift+D')
+    expect(all['shortcut-split-vertical']).toBe('Ctrl+Shift+E')
   })
 })

@@ -1199,4 +1199,182 @@ mod tests {
             assert!(!s.notifications_enabled, "the rest of the file survives {junk}");
         }
     }
+
+    // --- v2.2.0 (#172): the shortcuts map ------------------------------------
+    //
+    // ONE settings field for the whole rebinding surface: action id ->
+    // canonical chord under the camelCase key `shortcuts`. LOAD is
+    // junk-tolerant PER ENTRY; SET is strict (the CLI's `settings set
+    // shortcut-<id>`); absent key / empty map = every action on its default.
+    // The id list, the default table and the chord grammar are the SHARED
+    // CONTRACT with src/actionRegistry.ts — this suite and the TS
+    // actionRegistry suite pin both sides (drift fails one of them).
+
+    // AC (the chord grammar itself — the shared set/load contract): exactly
+    // the three rebinding families plus the Meta+, settings slot, exact-case.
+    #[test]
+    fn is_valid_chord_accepts_only_the_families() {
+        for chord in [
+            "Ctrl+Shift+A",
+            "Ctrl+Shift+Z",
+            "Ctrl+Shift+5",
+            "Ctrl+Shift+0",
+            "Ctrl+Shift+ArrowUp",
+            "Ctrl+Shift+ArrowDown",
+            "Ctrl+Shift+ArrowLeft",
+            "Ctrl+Shift+ArrowRight",
+            "Meta+,",
+        ] {
+            assert!(is_valid_chord(chord), "{chord} must be accepted");
+        }
+        for junk in [
+            "Ctrl+N",            // plain Ctrl+letter — the shell's keys
+            "Q",                 // bare key
+            "Shift+Q",
+            "Alt+Shift+Q",
+            "Meta+Q",
+            "Ctrl+,",            // the comma slot is Meta-only
+            "Ctrl+Shift+q",      // exact-case: a lowercase letter is junk
+            "ctrl+shift+q",
+            "CTRL+SHIFT+Q",
+            "Ctrl+Shift+Arrowup", // arrow names are exact
+            "Ctrl+Shift+AB",      // two letters
+            "Ctrl+Shift+F1",      // not a letter/digit/arrow
+            "Ctrl+Shift+",        // empty key
+            "Ctrl+Shift",         // two parts only
+            "Meta+;",             // the settings slot is the comma, nothing else
+            "",
+            "default",
+        ] {
+            assert!(!is_valid_chord(junk), "{junk} must be refused");
+        }
+    }
+
+    // The default table: one entry per action, exactly the chords the
+    // frontend's ActionRegistry ships; an unknown id has no default.
+    #[test]
+    fn default_shortcuts_cover_every_action_in_store_order() {
+        let ids: Vec<&str> = DEFAULT_SHORTCUTS.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, SHORTCUT_ACTIONS, "one default per action, in order");
+        for (id, chord) in DEFAULT_SHORTCUTS {
+            assert_eq!(default_shortcut(id), Some(chord));
+            assert!(is_valid_chord(chord), "every default passes the grammar: {chord}");
+        }
+        assert_eq!(default_shortcut("not-an-action"), None);
+    }
+
+    // AC (decision 5): the conflict names the exact OTHER action whose
+    // EFFECTIVE binding — saved override, else default — equals the chord,
+    // never the excluded one.
+    #[test]
+    fn find_shortcut_conflict_names_the_effective_other_action() {
+        // Against the defaults.
+        assert_eq!(
+            find_shortcut_conflict(&BTreeMap::new(), "Ctrl+Shift+N", "split-vertical"),
+            Some("new-workspace")
+        );
+        assert_eq!(
+            find_shortcut_conflict(&BTreeMap::new(), "Meta+,", "new-tab"),
+            Some("open-settings")
+        );
+        // A free chord conflicts with nothing.
+        assert_eq!(
+            find_shortcut_conflict(&BTreeMap::new(), "Ctrl+Shift+Q", "split-vertical"),
+            None
+        );
+        // Excluding the taken action itself is never a conflict.
+        assert_eq!(
+            find_shortcut_conflict(&BTreeMap::new(), "Ctrl+Shift+N", "new-workspace"),
+            None
+        );
+        // An override makes its chord taken and its DEFAULT free again.
+        let mut overrides = BTreeMap::new();
+        overrides.insert("close-panel".to_string(), "Ctrl+Shift+Q".to_string());
+        assert_eq!(
+            find_shortcut_conflict(&overrides, "Ctrl+Shift+Q", "split-vertical"),
+            Some("close-panel")
+        );
+        assert_eq!(
+            find_shortcut_conflict(&overrides, "Ctrl+Shift+W", "split-vertical"),
+            None,
+            "the overridden action's old default is free"
+        );
+    }
+
+    // AC1 (the additive rule): a pre-v2.2.0 file (no `shortcuts` key) loads
+    // Ok with an empty map, and an untouched round-trip stays byte-identical.
+    #[test]
+    fn shortcuts_absent_key_loads_defaults_and_round_trips_byte_identically() {
+        let pre_v220 = r##"{"notificationsEnabled":false,"accent":"#2f7d52"}"##;
+        let (s, status) = parse_settings_with_status(pre_v220);
+        assert_eq!(status, ConfigStatus::Ok, "a missing shortcuts key is not junk");
+        assert!(s.shortcuts.is_empty());
+        assert!(!s.notifications_enabled, "the rest of the file survives");
+        assert_eq!(s.accent.as_deref(), Some("#2f7d52"));
+
+        // The round trip: same bytes in -> same Settings -> same bytes out,
+        // and serializing the SAME settings twice is byte-identical.
+        let text = serialize_settings(&s);
+        assert_eq!(parse_settings(&text), s);
+        assert_eq!(serialize_settings(&parse_settings(&text)), text);
+        let s2 = Settings { shortcuts: s.shortcuts.clone(), ..s.clone() };
+        assert_eq!(serialize_settings(&s2), serialize_settings(&s2));
+    }
+
+    // AC (junk-tolerant LOAD, PER ENTRY): an unknown id, a malformed chord
+    // or a non-string chord drops ALONE — the other entries and the rest of
+    // the file always survive; a non-object value is an empty map; nothing
+    // trips the corrupted fallback.
+    #[test]
+    fn shortcuts_junk_coerces_per_entry_on_load() {
+        let doc = r#"{"notificationsEnabled":false,"shortcuts":{
+            "new-workspace":"Ctrl+Shift+D",
+            "not-an-action":"Ctrl+Shift+D",
+            "close-panel":"Ctrl+W",
+            "toggle-zoom":"ctrl+shift+z",
+            "jump-to-unread":"Ctrl+Shift+U",
+            "split-horizontal":42
+        }}"#;
+        let (s, status) = parse_settings_with_status(doc);
+        assert_eq!(status, ConfigStatus::Ok, "junk entries must NOT trip the fallback");
+        let got: Vec<(&str, &str)> = s.shortcuts.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(
+            got,
+            vec![("jump-to-unread", "Ctrl+Shift+U"), ("new-workspace", "Ctrl+Shift+D")],
+            "only the valid entries survive (BTreeMap order)"
+        );
+        assert!(!s.notifications_enabled, "the rest of the file survives");
+
+        for junk in ["5", "[]", "\"x\"", "null"] {
+            let doc = format!(r#"{{"shortcuts":{junk}}}"#);
+            let (s, status) = parse_settings_with_status(&doc);
+            assert!(s.shortcuts.is_empty(), "{junk} must coerce to an empty map");
+            assert_eq!(status, ConfigStatus::Ok, "{junk} must NOT trip the fallback");
+        }
+    }
+
+    // AC1's wire shape: the map is a JSON object under the bare `shortcuts`
+    // key, and the BTreeMap keeps a same-settings file byte-stable (a std
+    // HashMap would reshuffle the bytes on every save).
+    #[test]
+    fn shortcuts_serialize_as_an_object_and_stay_byte_stable() {
+        let mut overrides = BTreeMap::new();
+        // Inserted out of sorted order on purpose: BTreeMap serializes the
+        // sorted order, deterministically.
+        overrides.insert("split-vertical".to_string(), "Ctrl+Shift+Q".to_string());
+        overrides.insert("new-workspace".to_string(), "Ctrl+Shift+D".to_string());
+        let s = Settings { shortcuts: overrides, ..Settings::default() };
+
+        let text = serialize_settings(&s);
+        assert!(
+            text.contains(r#""shortcuts":{"new-workspace":"Ctrl+Shift+D","split-vertical":"Ctrl+Shift+Q"}"#),
+            "sorted, byte-stable object: {text}"
+        );
+        assert_eq!(serialize_settings(&parse_settings(&text)), text);
+
+        // The default serializes as an explicit empty object — never a
+        // missing key (the accent null precedent).
+        let text = serialize_settings(&Settings::default());
+        assert!(text.contains(r#""shortcuts":{}"#), "got: {text}");
+    }
 }

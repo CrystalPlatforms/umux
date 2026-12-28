@@ -16,6 +16,15 @@ class ResizeObserverStub {
 
 globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver
 
+// jsdom does not implement scrollIntoView either. The command palette keeps
+// its highlighted row in view through it (#175); under test the call is a
+// no-op — the real scrolling is browser behavior, verified manually.
+if (typeof Element !== 'undefined' && typeof Element.prototype.scrollIntoView === 'undefined') {
+  Element.prototype.scrollIntoView = function scrollIntoViewStub(
+    _arg?: boolean | ScrollIntoViewOptions,
+  ) {}
+}
+
 // jsdom does not ship PointerEvent either (live pointer drag & drop, round
 // 3): stand in with a MouseEvent subclass so fireEvent's init props —
 // button, clientX, clientY — actually reach the handlers. Real browsers

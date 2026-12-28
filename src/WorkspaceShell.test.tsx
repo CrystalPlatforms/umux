@@ -6613,3 +6613,102 @@ describe('the waiting ping follows the viewed rule (v2.1.0 PO round 6)', () => {
     })
   })
 })
+
+// --- v2.2.0 (#175): the command palette integration ---------------------------
+//
+// The shell owns the palette state: Ctrl+Shift+P opens it (the dispatch
+// path — the SAME dispatchShortcut switch every chord runs through), the
+// palette executes through that switch and the shell closes it, and while
+// the palette's input holds focus the global listener self-suppresses
+// (activeTagOf INPUT) so typing in the palette can never fire a shortcut.
+// The pure ranking and the overlay's own keys are pinned in
+// commandPalette.test.ts / CommandPaletteDialog.test.tsx.
+describe('command palette integration (v2.2.0, #175)', () => {
+  beforeEach(() => {
+    invokeMock.mockReset()
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_workspaces') return Promise.resolve({ workspaces: [] })
+      return Promise.resolve(undefined)
+    })
+  })
+
+  const renderShell = async () => {
+    render(<WorkspaceShell />)
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('load_workspaces'))
+  }
+
+  it('Ctrl+Shift+P opens the palette', async () => {
+    await renderShell()
+    expect(screen.queryByTestId('command-palette')).toBeNull()
+
+    fireEvent.keyDown(window, { key: 'p', ctrlKey: true, shiftKey: true })
+
+    expect(await screen.findByTestId('command-palette')).toBeInTheDocument()
+    // It lists the actions (the registry rows render through the shell).
+    expect(screen.getAllByRole('option').length).toBeGreaterThan(0)
+  })
+
+  it('Enter executes through the keyboard path and the shell closes the palette', async () => {
+    await renderShell()
+    fireEvent.keyDown(window, { key: 'p', ctrlKey: true, shiftKey: true })
+    await screen.findByTestId('command-palette')
+
+    // Rank the settings action to the top and run it — the same
+    // dispatchShortcut('open-settings') the keyboard uses.
+    fireEvent.change(screen.getByTestId('command-palette-input'), {
+      target: { value: 'settings' },
+    })
+    fireEvent.keyDown(screen.getByTestId('command-palette-input'), { key: 'Enter' })
+
+    expect(await screen.findByRole('dialog', { name: /settings/i })).toBeInTheDocument()
+    // The shell closed the palette; the popPresence hold releases it.
+    await waitFor(() => expect(screen.queryByTestId('command-palette')).toBeNull())
+  })
+
+  it('Escape closes the palette without executing anything', async () => {
+    await renderShell()
+    fireEvent.keyDown(window, { key: 'p', ctrlKey: true, shiftKey: true })
+    await screen.findByTestId('command-palette')
+
+    fireEvent.keyDown(screen.getByTestId('command-palette-input'), { key: 'Escape' })
+
+    await waitFor(() => expect(screen.queryByTestId('command-palette')).toBeNull())
+    expect(screen.queryByRole('dialog', { name: /settings/i })).toBeNull()
+  })
+
+  it('arrows move the palette selection while it is open', async () => {
+    await renderShell()
+    fireEvent.keyDown(window, { key: 'p', ctrlKey: true, shiftKey: true })
+    await screen.findByTestId('command-palette')
+
+    const selected = () =>
+      screen
+        .getAllByRole('option')
+        .filter((el) => el.getAttribute('aria-selected') === 'true')
+    expect(selected()[0].getAttribute('data-testid')).toBe(
+      'command-palette-row-new-workspace',
+    )
+    fireEvent.keyDown(screen.getByTestId('command-palette-input'), { key: 'ArrowDown' })
+    expect(selected()[0].getAttribute('data-testid')).toBe('command-palette-row-new-tab')
+  })
+
+  it('typing in the palette input triggers NO global shortcut (activeTagOf INPUT)', async () => {
+    await renderShell()
+    fireEvent.keyDown(window, { key: 'p', ctrlKey: true, shiftKey: true })
+    await screen.findByTestId('command-palette')
+
+    // Ctrl+Shift+N is new-workspace's chord — with the palette input
+    // focused it must NOT create a workspace.
+    fireEvent.keyDown(screen.getByTestId('command-palette-input'), {
+      key: 'n',
+      ctrlKey: true,
+      shiftKey: true,
+    })
+
+    // Still no workspace, the palette is still open, the query untouched.
+    expect(screen.queryByText(/workspaces/i, { selector: '.workspace-name' })).toBeNull()
+    expect(screen.getByTestId('command-palette')).toBeInTheDocument()
+    const input = screen.getByTestId('command-palette-input') as HTMLInputElement
+    expect(input.value).toBe('')
+  })
+})
