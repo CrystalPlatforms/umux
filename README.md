@@ -27,6 +27,7 @@ umux watches the terminal byte stream for the completion signals emitted by AI C
 - **Session restore** — reopening umux brings back your workspaces, panels, layout, working directories, and shells.
 - **In-app updates** — umux checks quietly on startup and via **Settings → App updates → Check for updates**. When a new release is found, one click downloads, applies, and relaunches. Updates come from GitHub Releases only and are signature-verified — a tampered or unsigned bundle is rejected.
 - **Keyboard-first** — switch workspaces, split/close panels, and more without leaving the keyboard.
+- **Command palette & shortcut rebinding (v2.2.0)** — `Ctrl+Shift+P` opens a searchable palette that lists and runs every app action; rebind any shortcut in **Settings → Shortcuts** (terminal-safe chord families, conflicts blocked with a warning, per-action reset) or from the CLI. See [Command palette & keyboard shortcuts](#command-palette--keyboard-shortcuts-v220).
 - **umux Terminal (v1.9.0)** — the same workspaces, tabs, and unlimited panes as a **full-screen terminal UI**: `umux --term` runs umux inside any terminal, over SSH, or headless, with full mouse support (buttons, context menus, drag-resize), the same agent statuses, and Core attach. See [umux Terminal](#umux-terminal-v190).
 
 ---
@@ -678,6 +679,76 @@ In **Settings → umux Livebar**:
 
 - The Livebar **lives with the app window**: close umux and the system-bar icon is gone — there is no daemon behind it and no umux Storestation involvement.
 - The **main window's X behavior is unchanged**: closing umux still closes it — no close-to-tray.
+
+---
+
+## Command palette & keyboard shortcuts (v2.2.0)
+
+### The command palette
+
+Press **`Ctrl+Shift+P`** to open the **command palette** — a search box over every app action: new workspace, new tab, panel splits, zoom, close, workspace cycling, jump-to-unread, the palette itself, and Settings. On macOS **`Cmd+Shift+P`** also opens it, as long as the palette is still on its default binding (rebind it and the alias retires with the default).
+
+Type to filter, pick a row, and umux executes it through the exact same code path the keyboard shortcut uses — so an action whose moment isn't right (say, a new tab with no active workspace) stays a no-op, just as it would from the keyboard.
+
+- **ArrowUp / ArrowDown** move the selection, wrapping at the ends; **Enter** (or a click) executes and closes; **Esc** or a click outside the box closes.
+- No matches just say so — *No matching actions*.
+- Each row shows its current chord on the right (⌃⇧-style glyphs on macOS).
+
+### The default bindings
+
+| Action | Default chord |
+| --- | --- |
+| New workspace | `Ctrl+Shift+N` |
+| New terminal tab | `Ctrl+Shift+T` |
+| Split panel horizontally | `Ctrl+Shift+H` |
+| Split panel vertically | `Ctrl+Shift+E` |
+| Close panel | `Ctrl+Shift+W` |
+| Toggle panel zoom | `Ctrl+Shift+Z` |
+| Jump to unread | `Ctrl+Shift+U` |
+| Next / previous workspace | `Ctrl+Shift+→` / `Ctrl+Shift+←` |
+| Command palette | `Ctrl+Shift+P` |
+| Open settings | `Cmd+,` on macOS (stored as `Meta+,`) |
+
+(Split vertical is `E`, not `V`: `Ctrl+Shift+V` is the universal terminal paste chord, and it must stay one.)
+
+### Rebinding: Settings → Shortcuts
+
+**Settings → Shortcuts** lists every action with its current chord, grouped Workspace → Panels → Navigation → App. **Change** puts the row into capture mode — *press the new shortcut…* (**Esc** or a click elsewhere cancels). **Reset** returns one action to its default; **Reset all** clears every override at once. A rebinding applies immediately and survives a full app restart.
+
+#### The valid chord families — and why so narrow
+
+A binding can only be one of:
+
+- `Ctrl+Shift+<letter>`,
+- `Ctrl+Shift+<digit>`,
+- `Ctrl+Shift+<arrow key>`, or
+- `Meta+,` (the Open-settings slot — on macOS, the standard preferences chord).
+
+That is deliberate, not a limitation. umux is a terminal manager, and **plain `Ctrl+letter` chords belong to the terminal** — `Ctrl+C`, `Ctrl+D`, `Ctrl+Z`, `Ctrl+W` and friends must reach the shell, never the app. Rebinding changes the **key**, never the **modifier family**: capture refuses plain-Ctrl, bare-key, and Alt/Meta chords with a message that names the rule.
+
+#### Conflicts
+
+A chord another action already uses is **not applied**. The editor shows a warning naming the other action and keeps the capture open until you pick a free chord, cancel, or reset the other action first. Last write never silently wins — and the CLI refuses a conflict the same way.
+
+### Persistence
+
+Bindings live in the app's `settings.json` as a `shortcuts` map (action id → chord); no entry means that action's default. A hand-edited entry with an unknown id or a malformed chord is dropped on load — that one action falls back to its default and the rest of the map is untouched.
+
+### The CLI surface
+
+The CLI is the editor's twin — same grammar, same refusals. With the umux window open the change applies live; offline, `--desk` (or `--term`) picks the store, as everywhere in the CLI:
+
+```bash
+umux settings get shortcut-split-vertical --desk                  # the effective chord (default or override)
+umux settings set shortcut-split-vertical "Ctrl+Shift+Q" --desk   # rebind — exact chord shape required
+umux settings set shortcut-split-vertical default --desk          # back to the default binding
+```
+
+`umux config` is the same command under its older spelling. Every action's key is `shortcut-` plus its id (`shortcut-new-workspace`, `shortcut-open-command-palette`, `shortcut-open-settings`, …). The CLI refuses a malformed chord, an unknown action id (naming the known ones), and a conflicting chord (naming the action that already binds it) — exactly like the editor.
+
+### Boundaries
+
+The palette launches the app's registered actions and reads your effective bindings — it adds no new commands and does no theming. The editor accepts only the chord families above; arbitrary chords such as plain `Ctrl+K` are out by design, for the terminal's sake.
 
 ---
 
