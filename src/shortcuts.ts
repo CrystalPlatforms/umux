@@ -10,10 +10,11 @@
 // Since #173 the chord table ITSELF (the default bindings) lives in
 // src/actionRegistry.ts — the single registry of every app action; this
 // module keeps the EVENT-matching mechanics: it derives the event-shaped
-// lookup (letters / arrows / the Meta+, slot) from whatever chord table it
-// is handed, so F2 can pass the settings-loaded effective bindings without
-// the mechanics changing. The `Command` union is re-exported from the
-// registry so there is one id type.
+// lookup (letters / arrows / the Meta+, slot) from the EFFECTIVE chord
+// table it is handed (#174: `matchShortcut(event, overrides)` — the shell
+// passes the settings-loaded overrides; with none the table is the
+// registry defaults and the behavior is byte-identical to pre-2.2.0). The
+// `Command` union is re-exported from the registry so there is one id type.
 //
 // Conflict avoidance (AC3): every letter shortcut requires BOTH Ctrl and
 // Shift, so plain Ctrl+letter combos the shell claims (Ctrl+C/D/Z/L/W on
@@ -22,7 +23,12 @@
 // in a text field (workspace rename / create) suppresses all shortcuts so
 // typing names does not trigger actions.
 
-import { DEFAULT_BINDINGS, parseChord, type ActionId } from './actionRegistry'
+import {
+  effectiveBindings,
+  parseChord,
+  type ActionId,
+} from './actionRegistry'
+import { isMacosPlatform } from './importWizard'
 
 export type { Command } from './actionRegistry'
 
@@ -79,10 +85,9 @@ function tablesFromChords(chords: Record<string, string>): {
 }
 
 // The default tables derive from the registry (one source of truth — the
-// hand-written TABLE/ARROWS consts died with #173). F2 hands the
-// settings-loaded effective bindings instead; with no overrides the
-// contents are byte-identical.
-const DEFAULT_TABLES = tablesFromChords(DEFAULT_BINDINGS)
+// hand-written TABLE/ARROWS consts died with #173). The `chords` parameter
+// (#174) replaces them at call time with the settings-loaded effective
+// table; the default parameter IS that same table.
 
 /// The letter of a physical key code ('KeyZ' -> 'z'), or null for anything
 /// else (arrows keep their named `key`; digits/Intl keys match no shortcut).
@@ -104,20 +109,44 @@ export function activeTagOf(el: Element | null): string | null {
   return el.tagName
 }
 
-export function matchShortcut(e: ShortcutEvent): ActionId | null {
+/// Match a keyboard event against the EFFECTIVE chord table (the saved
+/// overrides merged over the registry defaults — the merge happens here so
+/// the caller can hand the raw settings map). With no overrides the table
+/// is the registry defaults and every match is byte-identical to
+/// pre-2.2.0.
+export function matchShortcut(
+  e: ShortcutEvent,
+  chords: Record<string, string> = {},
+): ActionId | null {
+  const effective = effectiveBindings(chords)
+  const tables = tablesFromChords(effective)
   // Typing a workspace name must never trigger a shortcut.
   if (e.activeTag === 'INPUT' || e.activeTag === 'TEXTAREA') return null
   // Meta+, opens Settings (#39 follow-up) — the macOS preferences convention.
   // Meta ONLY: Ctrl+, and a plain comma stay free for the terminal.
   if (e.key === ',' && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey)
-    return DEFAULT_TABLES.metaComma
+    return tables.metaComma
+  // macOS alias (plan decision 3, #174): Cmd+Shift+P ALSO opens the
+  // palette while its effective binding is still the default Ctrl+Shift+P
+  // — the PRD's literal "Cmd/Ctrl+Shift+P" reading. HITL can drop this
+  // alias with one edit (this comment + the line below).
+  if (
+    isMacosPlatform() &&
+    effective['open-command-palette'] === 'Ctrl+Shift+P' &&
+    e.metaKey &&
+    e.shiftKey &&
+    !e.ctrlKey &&
+    !e.altKey &&
+    (e.key.toLowerCase() === 'p' || e.code === 'KeyP')
+  )
+    return 'open-command-palette'
   // Ctrl+Shift is the required modifier pair; Alt/Meta combos are left alone.
   if (!(e.ctrlKey && e.shiftKey) || e.altKey || e.metaKey) return null
-  if (DEFAULT_TABLES.arrows[e.key] != null) return DEFAULT_TABLES.arrows[e.key]
+  if (tables.arrows[e.key] != null) return tables.arrows[e.key]
   // The reported `key` wins; the physical `code` is the macOS fallback for
   // the exotic text-input characters ⌃⇧ combos produce there.
-  const byKey = DEFAULT_TABLES.letters[e.key.toLowerCase()]
+  const byKey = tables.letters[e.key.toLowerCase()]
   if (byKey != null) return byKey
   const letter = codeLetter(e.code)
-  return letter != null ? DEFAULT_TABLES.letters[letter] ?? null : null
+  return letter != null ? tables.letters[letter] ?? null : null
 }

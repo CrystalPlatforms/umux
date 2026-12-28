@@ -1420,6 +1420,15 @@ export function WorkspaceShell() {
   // The Settings dialog plays its exit animation through the popPresence
   // hold (v2.1.0 UX polish); the flag rides the `closing` prop.
   const settingsPop = usePopPresence(settingsOpen)
+  // The command palette (v2.2.0, #175): opened by Ctrl+Shift+P through
+  // dispatchShortcut (the keyboard path's semantics — one execution
+  // story). The overlay component + its popPresence hold land with #175;
+  // until then the state flips with nothing rendering (a silent no-op,
+  // like any unmet-precondition dispatch).
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
+  // Read by the palette overlay's render slot in #175; kept referenced so
+  // the interim commit compiles clean.
+  void commandPaletteOpen
   // The installed app version (#107 / story 16): read ONCE through the
   // app's own version API and handed to the Settings dialog's updater row.
   // null = not resolved yet (or the API refused) — the row then renders
@@ -2495,6 +2504,11 @@ export function WorkspaceShell() {
     if (cmd == null) return
     const activeId = state.activeId
     switch (cmd) {
+      case 'open-command-palette':
+        // Ctrl+Shift+P (v2.2.0, #175): the palette overlays the shell; the
+        // component itself is #175 — until it lands the state simply flips.
+        setCommandPaletteOpen(true)
+        break
       case 'open-settings':
         // Cmd+, (#39 follow-up): the macOS preferences convention.
         setSettingsOpen(true)
@@ -2553,17 +2567,25 @@ export function WorkspaceShell() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const cmd = matchShortcut({
-        key: e.key,
-        code: e.code,
-        ctrlKey: e.ctrlKey,
-        altKey: e.altKey,
-        shiftKey: e.shiftKey,
-        metaKey: e.metaKey,
-        // activeTagOf: xterm's helper textarea IS the terminal — shortcuts
-        // must keep working with focus inside a panel (#40 HITL).
-        activeTag: activeTagOf(document.activeElement),
-      })
+      const cmd = matchShortcut(
+        {
+          key: e.key,
+          code: e.code,
+          ctrlKey: e.ctrlKey,
+          altKey: e.altKey,
+          shiftKey: e.shiftKey,
+          metaKey: e.metaKey,
+          // activeTagOf: xterm's helper textarea IS the terminal — shortcuts
+          // must keep working with focus inside a panel (#40 HITL).
+          activeTag: activeTagOf(document.activeElement),
+        },
+        // The rebinding overrides (#174, v2.2.0): read through the ref at
+        // EVENT time (the same discipline as every other dispatcher), so a
+        // rebinding in Settings takes effect on the very next keypress —
+        // the effect re-binds on state change and the ref always carries
+        // the freshest settings.
+        settingsRef.current.shortcuts,
+      )
       if (cmd == null) return
       e.preventDefault()
       dispatchShortcut(cmd)

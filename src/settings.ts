@@ -8,6 +8,15 @@
 // 2026-09-12, Adam — the old analyticsEnabled kill switch is gone; a stale
 // `analyticsEnabled` key in an old settings.json is ignored by both sides).
 
+import {
+  DEFAULT_BINDINGS,
+  SHORTCUT_ACTIONS,
+  findBindingConflict,
+  isValidChord,
+  shortcutActionKey,
+  type ActionId,
+} from './actionRegistry'
+
 export type Settings = {
   notificationsEnabled: boolean
   agentStatusEnabled: boolean
@@ -74,6 +83,17 @@ export type Settings = {
   // (applySettingByKey's 'bg' case, the CLI's twin). Separate persistence:
   // picking one never touches the other.
   bg: 'default' | string
+  // #172/#174 (v2.2.0): the keyboard rebinding map — action id -> canonical
+  // chord (the wire shape is one JSON object under `shortcuts`, the SAME
+  // key on both sides). Default {} = every action on its registry default,
+  // so every pre-v2.2.0 settings.json loads unchanged. LOAD is
+  // junk-tolerant PER ENTRY (coerceShortcuts mirrors the Rust
+  // coerce_shortcuts_value): an unknown id or a chord failing the grammar
+  // is dropped ALONE — one bad entry never poisons the map. SET is strict
+  // (applySettingByKey's shortcut-* case, the CLI's twin, conflicts
+  // included). The action list, the defaults and the chord grammar are the
+  // shared contract pinned by src/actionRegistry.ts.
+  shortcuts: Record<string, string>
 }
 
 // The Livebar's 9-segment pool (plan decision 5) — the same names the Rust
@@ -122,6 +142,23 @@ export function coerceLivebarSegments(raw: unknown): string[] {
   return out.length > 0 ? out : [...DEFAULT_LIVEBAR_SEGMENTS]
 }
 
+/// Junk-tolerant LOAD of the `shortcuts` map (#174, v2.2.0) — the TS twin
+/// of the Rust settings_store's `coerce_shortcuts_value`: only known
+/// action ids whose chord passes the shared grammar survive; everything
+/// else (an unknown id, a malformed or non-string chord) is dropped ALONE
+/// — the other entries and the rest of the file always survive. Absent /
+/// empty / non-object = {} = every action on its registry default.
+export function coerceShortcuts(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (raw != null && typeof raw === 'object' && !Array.isArray(raw)) {
+    for (const [id, chord] of Object.entries(raw as Record<string, unknown>)) {
+      if (!(SHORTCUT_ACTIONS as ReadonlyArray<string>).includes(id)) continue
+      if (typeof chord === 'string' && isValidChord(chord)) out[id] = chord
+    }
+  }
+  return out
+}
+
 export const defaultSettings: Settings = {
   notificationsEnabled: true,
   agentStatusEnabled: true,
@@ -139,6 +176,7 @@ export const defaultSettings: Settings = {
   livebar: { enabled: true, segments: [...DEFAULT_LIVEBAR_SEGMENTS] },
   accent: 'default',
   bg: 'default',
+  shortcuts: {},
 }
 
 /// Coerce an unknown invoke payload into a complete Settings object: missing
@@ -233,6 +271,11 @@ export function coerceSettings(raw: unknown): Settings {
     // INDEPENDENT of accent: a junk bg never disturbs a saved accent and
     // vice versa.
     bg: typeof r.bg === 'string' && isStrictAccentHex(r.bg) ? r.bg : 'default',
+    // #174 (v2.2.0): the bindings map — junk-tolerant PER ENTRY (see
+    // coerceShortcuts): a hand-edited settings.json with one malformed
+    // chord loses that entry alone, the rest and every other setting
+    // survive; a pre-v2.2.0 file (no key) loads {} = all defaults.
+    shortcuts: coerceShortcuts(r.shortcuts),
   }
 }
 
@@ -272,6 +315,10 @@ export const SETTING_KEYS: ReadonlyArray<string> = [
   // #166 (v2.1.0 PO round 3): the Background key — the accent contract
   // verbatim against its own independent field.
   'bg',
+  // #174 (v2.2.0): the rebinding keys `shortcut-<id>`, one per registry
+  // action — the Rust CLI's help prints the same list in the same order
+  // (SHORTCUT_ACTIONS' store order), the one-mapping rule at map scale.
+  ...SHORTCUT_ACTIONS.map(shortcutActionKey),
 ]
 
 export type SettingError = {
@@ -303,6 +350,56 @@ export function applySettingByKey(
     ok: false,
     error: { code: 'badParams', message, next: [] },
   })
+  // #174 (v2.2.0): `shortcut-<id>` — the rebinding keys, the shortcut
+  // editor's twin (plan decision 5). Strict on SET, the accent case's
+  // value model extended with the conflict rule — the Rust CLI's
+  // settings_set shortcut arm, mirrored message for message: "default"
+  // clears the override, a valid chord shape persists (only after the
+  // conflict check passes), junk is refused naming the valid families, an
+  // unknown action id is refused naming the known ids, and a chord
+  // another action already binds is refused naming that action. The patch
+  // carries the WHOLE shortcuts map (applySettings merges shallowly),
+  // rebuilt from `current` so the other overrides keep their saved chords.
+  if (key.startsWith('shortcut-')) {
+    const action = key.slice('shortcut-'.length)
+    if (!(SHORTCUT_ACTIONS as ReadonlyArray<string>).includes(action)) {
+      return {
+        ok: false,
+        error: {
+          code: 'settingNotFound',
+          message: `unknown shortcut action "${action}" — known actions: ${SHORTCUT_ACTIONS.join(', ')}`,
+          next: [],
+        },
+      }
+    }
+    const trimmed = value.trim()
+    if (trimmed === 'default') {
+      const next: Record<string, string> = { ...current.shortcuts }
+      delete next[action]
+      return { ok: true, patch: { shortcuts: next }, value: 'default' }
+    }
+    if (isValidChord(trimmed)) {
+      const conflict = findBindingConflict(trimmed, current.shortcuts, action as ActionId)
+      if (conflict != null) {
+        return {
+          ok: false,
+          error: {
+            code: 'badParams',
+            message: `"${trimmed}" is already bound to ${conflict} — pick a free chord or set ${conflict} back to default first`,
+            next: [],
+          },
+        }
+      }
+      return {
+        ok: true,
+        patch: { shortcuts: { ...current.shortcuts, [action]: trimmed } },
+        value: trimmed,
+      }
+    }
+    return badValue(
+      `invalid shortcut "${value}" for ${action} — use "default" or a chord of the form Ctrl+Shift+<letter>, Ctrl+Shift+<digit>, Ctrl+Shift+<ArrowKey> (Meta+, is the open-settings slot)`,
+    )
+  }
   switch (key) {
     case 'notifications-enabled':
     case 'agent-status-enabled':
@@ -540,6 +637,17 @@ export function applySettingByKey(
 /// Read one key for `settings get` — the stringified value the CLI prints,
 /// or null for an unknown key (the caller answers settingNotFound).
 export function readSettingByKey(settings: Settings, key: string): string | null {
+  // #174 (v2.2.0): `shortcut-<id>` — the EFFECTIVE chord: the saved
+  // override, else the action's registry default (the AC's "the effective
+  // chord (default or override)"). An unknown action id falls through to
+  // null (the caller answers settingNotFound) — the Rust CLI's shape.
+  if (key.startsWith('shortcut-')) {
+    const action = key.slice('shortcut-'.length)
+    if (!(SHORTCUT_ACTIONS as ReadonlyArray<string>).includes(action)) return null
+    const chord = settings.shortcuts[action]
+    if (typeof chord === 'string' && isValidChord(chord)) return chord
+    return DEFAULT_BINDINGS[action as ActionId] ?? 'default'
+  }
   switch (key) {
     case 'notifications-enabled':
       return String(settings.notificationsEnabled)
