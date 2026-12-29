@@ -176,9 +176,9 @@ describe("umux landing page (Issue #35, Phase 11)", () => {
         expect(html).not.toMatch(/umux[-_]\d/);
     });
 
-    it("renders auto-updating badges for version, license and downloads", () => {
-        // Dynamic shields.io endpoints — the numbers update themselves on every
-        // release, so no page edit is needed for a new version.
+    it("renders version, license and download badges", () => {
+        // Version and download badges update themselves; the license badge is
+        // pinned to the project's current license.
         const doc = parse();
         const badges = [...doc.querySelectorAll("img")].filter((img) =>
             (img.getAttribute("src") ?? "").startsWith("https://img.shields.io/"),
@@ -192,7 +192,7 @@ describe("umux landing page (Issue #35, Phase 11)", () => {
         ).toBe(true);
         expect(
             srcs.some((s) =>
-                s.startsWith("https://img.shields.io/github/license/CrystalPlatforms/umux"),
+                s.startsWith("https://img.shields.io/badge/license-GPL--3.0--or--later"),
             ),
             "missing license badge",
         ).toBe(true);

@@ -129,7 +129,7 @@ The product owner (Adam) does not write code; implementation is done by Claude C
 
 <important if="you are adding dependencies or touching licences">
 
-- umux is Apache 2.0 (the PO is switching from MIT). `landing/` is GPL-3.0-or-later because Creu is GPL. Don't move Creu or landing code into the app.
+- umux is GPL-3.0-or-later. `landing/` is GPL-3.0-or-later because Creu is GPL. Don't move Creu or landing code into the app.
 
 </important>
 

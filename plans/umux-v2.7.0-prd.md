@@ -61,7 +61,7 @@ Numbering is local to this PRD so it does not collide with the master PRD.
 ### Privacy, licence and release
 - **LP-25.** As a visitor, I want no page statistics script, so that my visit is not counted. GoatCounter is removed.
 - **LP-26.** As a visitor, I want the privacy policy (English and Polish) to match what the sites really do, so that it is accurate.
-- **LP-27.** As a reader of the code, I want the landing code marked GPL-3.0-or-later and umux marked Apache 2.0, so that the licences are clear.
+- **LP-27.** As a reader of the code, I want the landing code marked GPL-3.0-or-later and umux marked GPL-3.0-or-later, so that the licences are clear.
 - **LP-28.** As the PO, I want to preview both sites and accept them before anything is published, so that the storefront never changes without my OK.
  
 ### Documentation (`/docs`)
@@ -94,7 +94,7 @@ Numbers come from the master PRD.
  
 - Vite + React. Creu components (`@crystalplatforms/creu`) used natively and unmodified.
 - Mono look. It is applied through Creu's public colour tokens, not by editing components.
-- The app is Apache 2.0, the landing is GPL-3.0-or-later because Creu is GPL. `/landing` carries its own licence file. The PO changes the repository licence himself (in progress).
+- The app is GPL-3.0-or-later, the landing is GPL-3.0-or-later because Creu is GPL. `/landing` carries its own licence file. The PO changes the repository licence himself (in progress).
 - Roadmap data and headline numbers are fixed values edited by hand, not fetched live.
 - Page language is English.
 - The PO supplies new screenshots (Livebar, Agents View, TUI).
@@ -186,7 +186,7 @@ Confirm or correct these before `/carve`.
 | LP-24 | Unit: each site links to the other |
 | LP-25 | Unit: no GoatCounter and no other statistics script in the build output |
 | LP-26 | Unit: the policy has no GoatCounter mention in either language |
-| LP-27 | Unit: `/landing` licence file is GPL-3.0-or-later and the footer names both licences |
+| LP-27 | Unit: `/landing` licence file is GPL-3.0-or-later and the footer names GPL-3.0-or-later |
 | LP-28 | PO gives explicit OK on the preview before the push to `main` |
  
 ### Documentation
