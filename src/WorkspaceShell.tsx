@@ -104,7 +104,7 @@ import { boxes, leafIds, type LayoutNode, type Orientation, type Container } fro
 import { matchShortcut, activeTagOf } from './shortcuts'
 import { effectiveBindings, MENU_ACTIONS, type ActionId, type MenuActionId } from './actionRegistry'
 import { initAppMenuBar } from './appMenuBar'
-import type { MenuPlatform } from './appMenus'
+import { menuSectionsFor, type MenuDynamicSources, type MenuPlatform } from './appMenus'
 import { CommandPaletteDialog } from './CommandPaletteDialog'
 import {
   toggleInSelection,
@@ -141,6 +141,7 @@ import {
 import { type NotificationTarget } from './notificationRouting'
 import { aiCliNameOf } from './aiCli'
 import { SettingsDialog } from './SettingsDialog'
+import { AppMenuDropdown } from './AppMenuDropdown'
 import { CloseConfirmDialog } from './CloseConfirmDialog'
 import { WhatsNewDialog } from './WhatsNewDialog'
 import { checkWhatsNew, WHATS_NEW_LINKS, WHATS_NEW_STORAGE_KEY, type WhatsNewCheck } from './whatsNew'
@@ -208,6 +209,7 @@ import {
   IconArrowsDiagonalMinimize,
   IconSettings,
   IconMoonStars,
+  IconMenu2,
 } from '@tabler/icons-react'
 
 // The Custom color entry's uncontrolled seed (issue 163): the native
@@ -2700,6 +2702,35 @@ export function WorkspaceShell() {
     [],
   )
 
+  // The menu map's dynamic sources, shared by BOTH surfaces (the native
+  // bar's builder and the ☰ dropdown): the detected shells already through
+  // the tabShellOptions shape (no Auto row) and the Help links.
+  const appMenuSources: MenuDynamicSources = useMemo(
+    () => ({
+      shells: tabShellOptions(detectedShells, settings.defaultShell).filter(
+        (o): o is { label: string; value: string } => o.value != null,
+      ),
+      links: {
+        website: WHATS_NEW_LINKS.website,
+        repo: WHATS_NEW_LINKS.github,
+        changelog: WHATS_NEW_LINKS.changelog,
+      },
+    }),
+    [detectedShells, settings.defaultShell],
+  )
+
+  // ONE routing for every menu surface: a menu-only id dispatches through
+  // dispatchMenuAction (via the ref — the callers below register once),
+  // a rebindable one through the keyboard's dispatchShortcut. One
+  // execution story, no menu-local handlers.
+  const dispatchAppAction = (id: ActionId | MenuActionId, value?: string) => {
+    const menuOnly = (MENU_ACTIONS as ReadonlyArray<{ id: string }>).some(
+      (def) => def.id === id,
+    )
+    if (menuOnly) dispatchMenuActionRef.current(id as MenuActionId, value)
+    else dispatchShortcutRef.current(id as ActionId)
+  }
+
   // The macOS native menu bar (plan F3, story #82): built from the SAME
   // map the ☰ renders, through the JS Menu API (no Rust surface; the
   // core:menu:default permission rides core:default — verified). REBUILT
@@ -2707,32 +2738,36 @@ export function WorkspaceShell() {
   // detector resolves its list — every rebuild re-reads the live settings,
   // so the native labels follow Settings without a restart. Windows/Linux
   // never call the builder (the UA no-op inside initAppMenuBar is the
-  // second gate). The 11 rebindable ids dispatch through the keyboard's
-  // dispatchShortcut, the menu-only ones through dispatchMenuAction — one
-  // execution story, no menu-local handlers.
+  // second gate).
   useEffect(() => {
     if (menusPlatform !== 'mac') return
     void initAppMenuBar({
-      sources: {
-        shells: tabShellOptions(detectedShells, settings.defaultShell).filter(
-          (o): o is { label: string; value: string } => o.value != null,
-        ),
-        links: {
-          website: WHATS_NEW_LINKS.website,
-          repo: WHATS_NEW_LINKS.github,
-          changelog: WHATS_NEW_LINKS.changelog,
-        },
-      },
+      sources: appMenuSources,
       bindings: effectiveBindings(settings.shortcuts),
-      onAction: (id, value) => {
-        const menuOnly = (MENU_ACTIONS as ReadonlyArray<{ id: string }>).some(
-          (def) => def.id === id,
-        )
-        if (menuOnly) dispatchMenuActionRef.current(id as MenuActionId, value)
-        else dispatchShortcutRef.current(id as ActionId)
-      },
+      onAction: dispatchAppAction,
     }).catch((e: unknown) => console.error('menu bar init failed:', e))
-  }, [menusPlatform, settings.shortcuts, settings.defaultShell, detectedShells])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menusPlatform, appMenuSources, settings.shortcuts])
+
+  // --- The ☰ menu (plan F4, story #83): Windows/Linux only -------------------
+  //
+  // The dropdown renders the same resolved sections menuSectionsFor builds
+  // for the native bar, beside the sidebar header. The checkmarks read the
+  // live settings at render time (undefined = not a checkable item); the
+  // toggles and the placement map onto their settings values.
+  const [appMenuOpen, setAppMenuOpen] = useState(false)
+  const appMenuPop = usePopPresence(appMenuOpen)
+  const appMenuAnchorRef = useRef<HTMLDivElement | null>(null)
+  const appMenuSections = useMemo(
+    () => menuSectionsFor(menusPlatform, appMenuSources, effectiveBindings(settings.shortcuts)),
+    [menusPlatform, appMenuSources, settings.shortcuts],
+  )
+  const appMenuCheckedOf = (id: string, value?: string): boolean | undefined => {
+    if (id === 'toggle-tab-branch') return settings.showTabBranch
+    if (id === 'toggle-tab-folders') return settings.showTabFolders
+    if (id === 'agents-view-placement') return settings.agentsViewPlacement === value
+    return undefined
+  }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -4523,6 +4558,34 @@ export function WorkspaceShell() {
               <span>umux</span>
             </div>
             <div className="header-actions">
+              {/* The ☰ app menu (v2.3.0 plan F4, #83): Windows/Linux only —
+                  on macOS the native bar replaces it (the platform gate
+                  above), so the button is absent there. */}
+              {menusPlatform === 'other' && (
+                <div className="header-appmenu" ref={appMenuAnchorRef}>
+                  <button
+                    className="icon-btn"
+                    data-testid="app-menu-button"
+                    aria-label="Application menu"
+                    title="Application menu"
+                    aria-haspopup="menu"
+                    aria-expanded={appMenuOpen}
+                    onClick={() => setAppMenuOpen((o) => !o)}
+                  >
+                    <IconMenu2 />
+                  </button>
+                  {appMenuPop.mounted && (
+                    <AppMenuDropdown
+                      closing={appMenuPop.closing}
+                      sections={appMenuSections}
+                      checkedOf={appMenuCheckedOf}
+                      onExecute={dispatchAppAction}
+                      onClose={() => setAppMenuOpen(false)}
+                      anchorRef={appMenuAnchorRef}
+                    />
+                  )}
+                </div>
+              )}
               <NotificationMuteButton muted={muted} onToggle={toggleMute} />
               <button
                 className="icon-btn"

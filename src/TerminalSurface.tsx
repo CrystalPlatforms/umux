@@ -235,6 +235,42 @@ export function TerminalSurface({
       })
       term.loadAddon(links)
 
+      // The terminal clipboard paths, extracted so the keyboard chords AND
+      // the menu entries (below) run the EXACT same code (v2.3.0 plan
+      // decision 4 — one execution story for copy/paste).
+      const copySelection = () => {
+        const selection = term.getSelection()
+        if (selection) {
+          // The OS-level clipboard FIRST (HITL 2026-11-07, the Wayland
+          // report: WebKitGTK's webview clipboard is ISOLATED from the
+          // system one — text copied here was invisible to other apps).
+          // The webview API stays as the fallback, so Windows/macOS
+          // behavior is unchanged when the plugin is unreachable.
+          invoke<string>('plugin:clipboard-manager|write_text', { contents: selection })
+            .catch(() => void navigator.clipboard?.writeText(selection))
+        }
+      }
+      const pasteFromClipboard = () => {
+        const pluginPaste = () =>
+          invoke<string>('plugin:clipboard-manager|read_text', {})
+            .then((text) => {
+              if (text) term.paste(text)
+            })
+            .catch((err: unknown) =>
+              console.error('paste failed (Ctrl+V still works):', err),
+            )
+        navigator.clipboard
+          ?.readText()
+          .then((text) => {
+            // Empty does NOT mean "empty clipboard" on Wayland — WebKitGTK
+            // answers with "" for any SYSTEM clipboard content it cannot
+            // see, so an empty answer falls through to the OS-level read.
+            if (text) term.paste(text)
+            else void pluginPaste()
+          })
+          .catch(() => void pluginPaste())
+      }
+
       // Ctrl+Shift+C copies the current selection to the clipboard instead of
       // reaching the shell; Ctrl+Shift+V pastes (HITL 2026-09-10 — the chord
       // used to sit on split-vertical, so pasting split the pane); everything
@@ -246,16 +282,7 @@ export function TerminalSurface({
         if (event.type !== 'keydown') return true
         const action = clipboardAction(event)
         if (action === 'copy') {
-          const selection = term.getSelection()
-          if (selection) {
-            // The OS-level clipboard FIRST (HITL 2026-11-07, the Wayland
-            // report: WebKitGTK's webview clipboard is ISOLATED from the
-            // system one — text copied here was invisible to other apps).
-            // The webview API stays as the fallback, so Windows/macOS
-            // behavior is unchanged when the plugin is unreachable.
-            invoke<string>('plugin:clipboard-manager|write_text', { contents: selection })
-              .catch(() => void navigator.clipboard?.writeText(selection))
-          }
+          copySelection()
           return false
         }
         if (action === 'paste') {
@@ -270,28 +297,26 @@ export function TerminalSurface({
           // leaves plain Ctrl+V as the paste path — the key is swallowed
           // either way.
           event.preventDefault()
-          const pluginPaste = () =>
-            invoke<string>('plugin:clipboard-manager|read_text', {})
-              .then((text) => {
-                if (text) term.paste(text)
-              })
-              .catch((err: unknown) =>
-                console.error('paste failed (Ctrl+V still works):', err),
-              )
-          navigator.clipboard
-            ?.readText()
-            .then((text) => {
-              // Empty does NOT mean "empty clipboard" on Wayland — WebKitGTK
-              // answers with "" for any SYSTEM clipboard content it cannot
-              // see, so an empty answer falls through to the OS-level read.
-              if (text) term.paste(text)
-              else void pluginPaste()
-            })
-            .catch(() => void pluginPaste())
+          pasteFromClipboard()
           return false
         }
         return true
       })
+
+      // The ☰ menu's Edit entries (v2.3.0 plan F4, decision 4): the shell
+      // ADDRESSES the focused panel over a window CustomEvent, and this
+      // surface answers only when the event carries its own panel id —
+      // running the exact copy/paste paths above. The map's mac flavor uses
+      // the OS Edit roles instead, so on macOS nothing dispatches here.
+      const onMenuClipboard = (e: Event) => {
+        const detail = (
+          e as CustomEvent<{ panelId?: string; action?: 'copy' | 'paste' }>
+        ).detail
+        if (detail?.panelId !== context?.panelId) return
+        if (detail.action === 'copy') copySelection()
+        else if (detail.action === 'paste') pasteFromClipboard()
+      }
+      window.addEventListener('umux:menu-clipboard', onMenuClipboard)
 
       // Fit only when the container actually has size. A hidden workspace is
       // display:none, so the container reports 0×0 — fitting there would
@@ -668,6 +693,7 @@ export function TerminalSurface({
         const remaining = batcher.flush()
         if (remaining.byteLength > 0) term.write(remaining)
         window.removeEventListener('resize', onWindowResize)
+        window.removeEventListener('umux:menu-clipboard', onMenuClipboard)
         resizeObserver.disconnect()
         void unlistenP.then((fn) => fn())
         void unlistenExitP.then((fn) => fn())

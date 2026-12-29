@@ -1256,6 +1256,148 @@ body.is-dragging * {
   position: relative;
 }
 
+/* The ☰ app menu (v2.3.0, #83): the Windows/Linux render surface of the
+   shared menu map. Same surface language as .create-dropdown (the house
+   dropdown: elevated panel, pop-enter/exit pair, left-anchored under its
+   button); long maps scroll with the house overlay scrollbar (the region
+   joined OVERLAY_REGION_SELECTOR — never a ::-webkit-scrollbar rule). */
+.header-appmenu {
+  position: relative;
+}
+
+.app-menu-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 1050;
+  min-width: 240px;
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+  padding: 5px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  font-size: var(--text-sm);
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+  outline: none;
+  transform-origin: top left;
+  animation: pop-enter 0.16s var(--press-ease);
+}
+
+.app-menu-dropdown.is-closing {
+  animation: pop-exit 0.15s ease-in forwards;
+}
+
+.app-menu-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.app-menu-section-label {
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+  padding: 5px 8px 3px;
+}
+
+.app-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  /* Standing rule #84 of motion: menu items press like every control. */
+  transition: background 0.1s ease, transform 0.2s var(--press-ease);
+}
+
+.app-menu-item:hover {
+  background: var(--bg-sidebar-hover);
+}
+
+.app-menu-item:active {
+  background: var(--bg-sidebar-active);
+  transform: scale(var(--press-scale));
+}
+
+.app-menu-item__icon {
+  width: 15px;
+  height: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--text-dim);
+}
+
+.app-menu-item__icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* The check column: present only on checkable rows (the toggles, the
+   placement), the check itself in the accent. */
+.app-menu-item__check {
+  width: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.app-menu-item__check svg {
+  width: 12px;
+  height: 12px;
+}
+
+.app-menu-item__label {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-menu-item__binding {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  margin-left: 16px;
+}
+
+.app-menu-item__binding svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* The nested flyout (the shell picker, the Agents View placement): slides
+   out beside the open panel, anchored at the trigger row's height. */
+.app-menu-flyout {
+  position: absolute;
+  left: calc(100% - 4px);
+  min-width: 200px;
+  padding: 5px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  z-index: 1060;
+  transform-origin: top left;
+  animation: pop-enter 0.16s var(--press-ease);
+}
+
 .create-dropdown {
   position: absolute;
   top: calc(100% + 4px);
@@ -1602,7 +1744,7 @@ body.is-dragging * {
   transform-origin: top left;
 }
 
-/* Pinned tab's trailing indicator (#102/#103, v2.3.0): the pin REPLACES the
+/* Pinned tab's trailing indicator (stories 102/103, v2.3.0): the pin REPLACES the
    close X — a NON-INTERACTIVE span (not a disabled button, no click
    handler; unpin lives in the context menu), one pin per tab. The slot
    keeps the X's exact geometry so the bar never moves on pin/unpin. Color
@@ -2174,6 +2316,24 @@ body.is-dragging * {
 
   .create-dropdown.is-closing {
     animation: none;
+  }
+
+  /* The ☰ app menu + its flyouts (v2.3.0): same popPresence pair, same
+     reduced-motion contract — no movement, the timed release stays. */
+  .app-menu-dropdown {
+    animation: none;
+  }
+
+  .app-menu-dropdown.is-closing {
+    animation: none;
+  }
+
+  .app-menu-flyout {
+    animation: none;
+  }
+
+  .app-menu-item {
+    transition: none;
   }
 
   .tab-ports-tip.is-closing {
