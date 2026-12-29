@@ -1434,12 +1434,14 @@ describe('SettingsDialog Core Session (#114)', () => {
     platform?: string
     handlers?: ReturnType<typeof sessionProps>
     coreStatus?: CoreStatus
+    settings?: Partial<typeof defaultSettings>
+    onChange?: (patch: Partial<typeof defaultSettings>) => void
   }) => {
     if (opts.platform != null) setPlatform(opts.platform)
     const utils = render(
       <SettingsDialog
-        settings={defaultSettings}
-        onChange={() => {}}
+        settings={{ ...defaultSettings, ...opts.settings }}
+        onChange={opts.onChange ?? (() => {})}
         onClose={() => {}}
         onCoreToggle={() => {}}
         coreStatus={
@@ -1475,9 +1477,55 @@ describe('SettingsDialog Core Session (#114)', () => {
       expect(utils.getByTestId('core-open').textContent).toBe('umux Core Session')
       fireEvent.click(utils.getByTestId('core-open'))
       expect(utils.queryByTestId('toggle-core')).toBeNull()
-      expect(utils.getByTestId('core-session-beta').textContent).toBe('BETA')
+      expect(utils.getByTestId('core-session-beta').textContent).toBe('BETA 2')
       expect(utils.getByTestId('core-session-insomnia').textContent).toContain('Insomnia')
       expect(utils.getByTestId('toggle-core-session')).toBeTruthy()
+    } finally {
+      restorePlatform()
+    }
+  })
+
+  // Issue 145 (assumptions, state-before-RED): the badge shows the ACTIVE
+  // input generation — settings.coreSessionBeta is 1 | 2 (default 2, junk
+  // coerces to 2 on load), the badge reads "BETA 1" / "BETA 2" and clicking
+  // it opens the placement-picker dropdown (fixed menu, close on outside
+  // press) offering BOTH versions; a choice reports upward through the usual
+  // onChange({ coreSessionBeta }) round-trip and closes the menu. The badge
+  // itself never flips the mode directly — only a menu choice does.
+  it('the BETA badge reads BETA 2, opens the version menu, and a choice reports onChange', async () => {
+    setPlatform('MacIntel')
+    try {
+      const onChange = vi.fn()
+      const { getByTestId, queryByTestId } = renderCoreView({ onChange })
+      const badge = getByTestId('core-session-beta')
+      expect(badge.textContent).toBe('BETA 2')
+      expect(queryByTestId('core-session-beta-menu')).toBeNull()
+      fireEvent.click(badge)
+      const menu = getByTestId('core-session-beta-menu')
+      expect(menu.textContent).toContain('BETA 1')
+      expect(menu.textContent).toContain('BETA 2')
+      fireEvent.click(getByTestId('core-session-beta-1'))
+      expect(onChange).toHaveBeenCalledWith({ coreSessionBeta: 1 })
+      // The popPresence exit animation holds the closing menu mounted for
+      // its .is-closing window — the release is what "closes" means here.
+      await waitFor(() => expect(queryByTestId('core-session-beta-menu')).toBeNull())
+    } finally {
+      restorePlatform()
+    }
+  })
+
+  // The badge mirrors the PERSISTED value, not local state: a saved BETA 1
+  // renders "BETA 1" and its menu still offers both generations.
+  it('a saved BETA 1 badge reads BETA 1 and its menu still offers both versions', () => {
+    setPlatform('MacIntel')
+    try {
+      const { getByTestId } = renderCoreView({
+        onChange: () => {},
+        settings: { coreSessionBeta: 1 },
+      })
+      expect(getByTestId('core-session-beta').textContent).toBe('BETA 1')
+      fireEvent.click(getByTestId('core-session-beta'))
+      expect(getByTestId('core-session-beta-menu').textContent).toContain('BETA 2')
     } finally {
       restorePlatform()
     }
@@ -1496,20 +1544,27 @@ describe('SettingsDialog Core Session (#114)', () => {
     expect(queryByTestId('core-session-stop')).toBeNull()
   })
 
-  // The macOS switch ON opens the length dialog with the default offered;
-  // applying reports start with SECONDS (the CLI grammar parsed locally).
-  it('the macOS switch opens the length dialog with the default offered; applying reports start', async () => {
+  // The macOS switch ON opens the length dialog; in BETA 2 (the default,
+  // issue 145) it offers THREE separate fields — hours, minutes, seconds —
+  // pre-filled 1 / 30 / 0 (the 90m default, split); applying reports the
+  // TOTAL in SECONDS to the same onSessionStart contract.
+  it('the length dialog in BETA 2 offers hours, minutes and seconds fields; apply reports the total seconds', async () => {
     setPlatform('MacIntel')
     try {
       const handlers = sessionProps()
       const { getByTestId, queryByTestId } = renderCoreView({ platform: 'MacIntel', handlers })
       fireEvent.click(getByTestId('toggle-core-session'))
-      const input = getByTestId('core-session-duration') as HTMLInputElement
-      expect(input.value).toBe('90m')
-      fireEvent.change(input, { target: { value: '2h' } })
+      const hours = getByTestId('core-session-duration-h') as HTMLInputElement
+      const minutes = getByTestId('core-session-duration-m') as HTMLInputElement
+      const secs = getByTestId('core-session-duration-s') as HTMLInputElement
+      expect(hours.value).toBe('1')
+      expect(minutes.value).toBe('30')
+      expect(secs.value).toBe('0')
+      fireEvent.change(minutes, { target: { value: '5' } })
+      fireEvent.change(secs, { target: { value: '30' } })
       fireEvent.click(getByTestId('core-session-apply'))
       expect(handlers.onSessionStart).toHaveBeenCalledTimes(1)
-      expect(handlers.onSessionStart).toHaveBeenCalledWith(7200)
+      expect(handlers.onSessionStart).toHaveBeenCalledWith(3600 + 5 * 60 + 30)
       // The exit animation holds the dialog mounted for its .is-closing window.
       await waitFor(() => expect(queryByTestId('core-session-dialog')).toBeNull())
     } finally {
@@ -1517,19 +1572,73 @@ describe('SettingsDialog Core Session (#114)', () => {
     }
   })
 
-  // An unparseable length stays in the dialog with a visible error and
-  // starts NOTHING (never a silent no-op, never a bad op).
-  it('an unparseable length shows a visible dialog error and starts nothing', () => {
+  // An all-zero (or emptied) request stays in the dialog with a visible
+  // error and starts NOTHING (never a silent no-op, never a bad op).
+  // Assumption (issue 145): a junk field READS as 0 — the units are
+  // additive, so 'abc' in one field never blocks the others; only a total
+  // under 1 second is refused.
+  it('an all-zero length in BETA 2 shows a visible dialog error and starts nothing', () => {
     setPlatform('MacIntel')
     try {
       const handlers = sessionProps()
       const { getByTestId } = renderCoreView({ platform: 'MacIntel', handlers })
       fireEvent.click(getByTestId('toggle-core-session'))
-      fireEvent.change(getByTestId('core-session-duration'), { target: { value: 'abc' } })
+      fireEvent.change(getByTestId('core-session-duration-h'), { target: { value: '0' } })
+      fireEvent.change(getByTestId('core-session-duration-m'), { target: { value: '0' } })
       fireEvent.click(getByTestId('core-session-apply'))
       expect(handlers.onSessionStart).not.toHaveBeenCalled()
-      expect(getByTestId('core-session-dialog-error').textContent).toContain('45s')
+      expect(getByTestId('core-session-dialog-error').textContent).toContain('at least 1 second')
       expect(getByTestId('core-session-dialog')).toBeTruthy()
+    } finally {
+      restorePlatform()
+    }
+  })
+
+  // The fields are additive per unit: a junk field reads as 0 and the
+  // other units still count (h 'abc' + 30 m applies as 1800 s).
+  it('a junk field reads as zero while the other units still count', () => {
+    setPlatform('MacIntel')
+    try {
+      const handlers = sessionProps()
+      const { getByTestId } = renderCoreView({ platform: 'MacIntel', handlers })
+      fireEvent.click(getByTestId('toggle-core-session'))
+      fireEvent.change(getByTestId('core-session-duration-h'), { target: { value: 'abc' } })
+      fireEvent.click(getByTestId('core-session-apply'))
+      expect(handlers.onSessionStart).toHaveBeenCalledWith(1800)
+    } finally {
+      restorePlatform()
+    }
+  })
+
+  // BETA 1 (issue 145): the saved generation keeps the ORIGINAL single
+  // field — the CLI's `<n>{s|m|h}` grammar, "90m" offered, an unparseable
+  // length refused with the grammar hint. Both generations stay reachable
+  // from the badge menu.
+  it('BETA 1 keeps the single grammar field with its default and its error', () => {
+    setPlatform('MacIntel')
+    try {
+      const handlers = sessionProps()
+      const { getByTestId, queryByTestId } = renderCoreView({
+        platform: 'MacIntel',
+        handlers,
+        settings: { coreSessionBeta: 1 },
+      })
+      fireEvent.click(getByTestId('toggle-core-session'))
+      expect(queryByTestId('core-session-duration-h')).toBeNull()
+      const input = getByTestId('core-session-duration') as HTMLInputElement
+      expect(input.value).toBe('90m')
+      fireEvent.change(input, { target: { value: '2h' } })
+      fireEvent.click(getByTestId('core-session-apply'))
+      expect(handlers.onSessionStart).toHaveBeenCalledWith(7200)
+
+      // The grammar error survives: reopen, junk in, nothing starts.
+      fireEvent.click(getByTestId('toggle-core-session'))
+      const reopened = getByTestId('core-session-duration') as HTMLInputElement
+      expect(reopened.value).toBe('90m')
+      fireEvent.change(reopened, { target: { value: 'abc' } })
+      fireEvent.click(getByTestId('core-session-apply'))
+      expect(handlers.onSessionStart).toHaveBeenCalledTimes(1)
+      expect(getByTestId('core-session-dialog-error').textContent).toContain('45s')
     } finally {
       restorePlatform()
     }

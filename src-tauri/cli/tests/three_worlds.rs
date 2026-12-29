@@ -520,6 +520,8 @@ fn offline_settings_cover_every_app_domain_key() {
         ("switcher-label-ssh", "Serwery", "Serwery"),
         ("livebar-enabled", "false", "false"),
         ("livebar-segments", "folder,agent-status,folder,unread", "folder,agent-status,unread"),
+        // Issue 145: the Core Session input generation.
+        ("core-session-beta", "1", "1"),
     ] {
         let (_, stderr, code) = run(dir.path(), &["settings", "set", key, value, "--desk", "--json"]);
         assert_eq!(code, Some(0), "{key}: {stderr}");
@@ -570,6 +572,16 @@ fn offline_settings_cover_every_app_domain_key() {
     let doc: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(doc["value"], "docked");
     let (_, _, code) = run(dir.path(), &["settings", "set", "agents-view-placement", "floating", "--desk"]);
+    assert_eq!(code, Some(1));
+
+    // core-session-beta (issue 145): only 1 or 2 are accepted — strict on
+    // SET, the same refusal shape as the placement.
+    let (_, _, code) = run(dir.path(), &["settings", "set", "core-session-beta", "2", "--desk"]);
+    assert_eq!(code, Some(0));
+    let (stdout, _, _) = run(dir.path(), &["settings", "get", "core-session-beta", "--desk", "--json"]);
+    let doc: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(doc["value"], "2");
+    let (_, _, code) = run(dir.path(), &["settings", "set", "core-session-beta", "3", "--desk"]);
     assert_eq!(code, Some(1));
 
     // livebar-segments (#146): unknown segments and an empty list are refused.

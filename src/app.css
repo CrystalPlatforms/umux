@@ -2449,6 +2449,58 @@ body.is-dragging * {
   vertical-align: 1px;
 }
 
+/* The Core Session badge's version picker (issue 145): the badge IS a
+   button — pressing it unfolds the BETA 1 / BETA 2 menu. It keeps the pill
+   look, resets the button chrome away and follows the spring rule on
+   press; the anchor span stays inline so the label line never rewraps. */
+.settings-beta-pick {
+  display: inline-block;
+  position: relative;
+}
+
+.settings-badge--pick {
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--text-xs);
+  transition: border-color 120ms ease, transform 0.2s var(--press-ease);
+}
+
+.settings-badge--pick:hover {
+  border-color: var(--text-dim);
+  color: var(--text);
+}
+
+.settings-badge--pick:active {
+  transform: scale(var(--press-scale));
+}
+
+/* The Core Session length dialog's BETA 2 input (issue 145): three number
+   fields in a row — hours, minutes, seconds — each a compact text input
+   with its unit letter beside it. */
+.core-session-duration {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+}
+
+.core-session-duration__unit {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.core-session-duration__unit .text-input {
+  width: 9ch;
+  text-align: center;
+  padding-left: 6px;
+  padding-right: 6px;
+}
+
+.core-session-duration__unit span {
+  color: var(--text-dim);
+  font-size: var(--text-xs);
+}
+
 .settings-switch {
   position: relative;
   flex-shrink: 0;

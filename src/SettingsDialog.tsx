@@ -96,6 +96,18 @@ const AGENTS_PLACEMENT_OPTIONS: Array<{
   { value: 'separate', label: 'Separate Agents tab' },
 ]
 
+// The Core Session badge's version menu (issue 145): the two input
+// generations — 1 (the original single text field) and 2 (the three
+// hours/minutes/seconds fields). Both stay selectable; the badge itself
+// mirrors the persisted value.
+const CORE_SESSION_BETA_OPTIONS: Array<{
+  value: Settings['coreSessionBeta']
+  label: string
+}> = [
+  { value: 1, label: 'BETA 1' },
+  { value: 2, label: 'BETA 2' },
+]
+
 // The Livebar preview's sample row (v2.0.0 / issue 154): deterministic, so
 // the preview reads identically on every open — 14 minutes of "time running"
 // (detectedAt 0, now 840 000 ms on the same monotonic-scale sample). The
@@ -416,12 +428,17 @@ export function SettingsDialog({
   const customDialogPop = usePopPresence(customOpen)
 
   // The Core Session length dialog (#114): the switch (macOS) or the Start/
-  // Extend buttons open it — a session starts only FROM the dialog, with
-  // the default length offered ("90m", the CLI's own example) prefilled
+  // Extend buttons open it — a session starts only FROM the dialog. Two
+  // input generations (issue 145): BETA 1 offers the single text field
+  // ("90m", the CLI's own example); BETA 2 (the default) splits it into
+  // three number fields — hours / minutes / seconds — prefilled 1 / 30 / 0
   // every time. Same nested-overlay shape as the custom-shell dialog.
   const [sessionDialogOpen, setSessionDialogOpen] = useState(false)
   const [sessionDialogMode, setSessionDialogMode] = useState<'start' | 'extend'>('start')
   const [sessionDuration, setSessionDuration] = useState('90m')
+  const [sessionHours, setSessionHours] = useState('1')
+  const [sessionMinutes, setSessionMinutes] = useState('30')
+  const [sessionSeconds, setSessionSeconds] = useState('0')
   const [sessionDialogError, setSessionDialogError] = useState<string | null>(null)
   const sessionDialogPop = usePopPresence(sessionDialogOpen)
 
@@ -550,6 +567,48 @@ export function SettingsDialog({
       top = Math.max(4, a.top - h - 4)
     }
     setPlacementPos((p) => (p.top === top ? p : { ...p, top }))
+  })
+
+  // The Core Session badge's version menu (issue 145): the placement picker's
+  // fixed-dropdown interaction verbatim — the badge is small and sits deep
+  // in the card, so the menu is FIXED-positioned from the badge's box (the
+  // card's overflow-y would clip an absolute one), closes on any outside
+  // press, and a choice reports the round-trip upward.
+  const [betaPickOpen, setBetaPickOpen] = useState(false)
+  const [betaPickPos, setBetaPickPos] = useState({ top: 0, left: 0, maxWidth: 220 })
+  const betaPickRef = useRef<HTMLSpanElement | null>(null)
+  const betaPickAnchor = useRef<DOMRect | null>(null)
+  const betaPickMenuRef = useRef<HTMLDivElement | null>(null)
+  const betaPickPop = usePopPresence(betaPickOpen)
+  useEffect(() => {
+    if (!betaPickOpen) return
+    const close = (e: PointerEvent) => {
+      if (
+        betaPickRef.current != null &&
+        e.target instanceof Node &&
+        betaPickRef.current.contains(e.target)
+      ) {
+        return
+      }
+      setBetaPickOpen(false)
+    }
+    window.addEventListener('pointerdown', close)
+    return () => window.removeEventListener('pointerdown', close)
+  }, [betaPickOpen])
+  // The same below/above flip as the placement menu.
+  useLayoutEffect(() => {
+    if (!betaPickOpen) return
+    const a = betaPickAnchor.current
+    const menu = betaPickMenuRef.current
+    if (a == null || menu == null) return
+    const h = menu.offsetHeight
+    const below = window.innerHeight - a.bottom - 4
+    const above = a.top - 4
+    let top = a.bottom + 4
+    if (h > below && (h <= above || above >= below)) {
+      top = Math.max(4, a.top - h - 4)
+    }
+    setBetaPickPos((p) => (p.top === top ? p : { ...p, top }))
   })
 
   // --- Livebar segment configurator (v2.0.0 / issue 154) --------------------
@@ -705,16 +764,42 @@ export function SettingsDialog({
 
   const openSessionDialog = (mode: 'start' | 'extend') => {
     setSessionDialogMode(mode)
-    setSessionDuration('90m')
+    if (settings.coreSessionBeta === 1) {
+      setSessionDuration('90m')
+    } else {
+      setSessionHours('1')
+      setSessionMinutes('30')
+      setSessionSeconds('0')
+    }
     setSessionDialogError(null)
     setSessionDialogOpen(true)
   }
 
+  // A field is a whole count of its unit: junk or a blank reads as 0 — the
+  // fields are additive, so one junk unit never blocks the others (the
+  // total check below is what refuses an empty request).
+  const fieldUnitCount = (v: string): number => {
+    const n = Number(v)
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0
+  }
+
   const applySessionDialog = () => {
-    const secs = parseSessionDuration(sessionDuration)
-    if (secs == null) {
-      setSessionDialogError('Use a length like 45s, 90m or 2h.')
-      return
+    let secs: number | null
+    if (settings.coreSessionBeta === 1) {
+      secs = parseSessionDuration(sessionDuration)
+      if (secs == null) {
+        setSessionDialogError('Use a length like 45s, 90m or 2h.')
+        return
+      }
+    } else {
+      secs =
+        fieldUnitCount(sessionHours) * 3600 +
+        fieldUnitCount(sessionMinutes) * 60 +
+        fieldUnitCount(sessionSeconds)
+      if (secs < 1) {
+        setSessionDialogError('Set a length — hours, minutes or seconds, at least 1 second.')
+        return
+      }
     }
     setSessionDialogOpen(false)
     if (sessionDialogMode === 'extend') {
@@ -1370,8 +1455,61 @@ export function SettingsDialog({
                 <div className="settings-row__text">
                   <span className="settings-row__label">
                     Core Session{' '}
-                    <span className="settings-badge" data-testid="core-session-beta">
-                      BETA
+                    {/* The badge IS the version picker (issue 145): it reads
+                        the persisted generation and unfolds the BETA 1 / BETA 2
+                        menu — the placement picker's fixed-dropdown pattern,
+                        positioned from the badge's box to escape the card's
+                        overflow-y clip. */}
+                    <span className="settings-beta-pick" ref={betaPickRef}>
+                      <button
+                        type="button"
+                        className="settings-badge settings-badge--pick"
+                        data-testid="core-session-beta"
+                        aria-haspopup="menu"
+                        aria-expanded={betaPickOpen}
+                        aria-label="Core Session input version"
+                        onClick={(e) => {
+                          const r = e.currentTarget.getBoundingClientRect()
+                          betaPickAnchor.current = r
+                          setBetaPickPos({
+                            top: r.bottom + 4,
+                            left: r.left,
+                            maxWidth: Math.min(220, window.innerWidth - r.left - 8),
+                          })
+                          setBetaPickOpen((o) => !o)
+                        }}
+                      >
+                        BETA {settings.coreSessionBeta}
+                      </button>
+                      {betaPickPop.mounted && (
+                        <div
+                          ref={betaPickMenuRef}
+                          className={`create-dropdown settings-shell-dropdown${betaPickPop.closing ? ' is-closing' : ''}`}
+                          role="menu"
+                          data-testid="core-session-beta-menu"
+                          style={{
+                            top: betaPickPos.top,
+                            left: betaPickPos.left,
+                            maxWidth: betaPickPos.maxWidth,
+                          }}
+                        >
+                          {CORE_SESSION_BETA_OPTIONS.map((o) => (
+                            <button
+                              key={o.value}
+                              className="menu-item"
+                              role="menuitem"
+                              data-testid={`core-session-beta-${o.value}`}
+                              title={o.label}
+                              onClick={() => {
+                                setBetaPickOpen(false)
+                                onChange({ coreSessionBeta: o.value })
+                              }}
+                            >
+                              {o.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </span>
                   </span>
                   <span
@@ -1944,10 +2082,11 @@ export function SettingsDialog({
     </div>
 
       {/* The Core Session length dialog (#114): the default length is
-          offered ("90m"), the CLI's own `<n>{s|m|h}` grammar parses
-          locally, and the 24 h cap stays the DAEMON's refusal (it surfaces
+          offered, and the 24 h cap stays the DAEMON's refusal (it surfaces
           in the section, never silence). Escape/overlay/Cancel back out
-          without starting anything. */}
+          without starting anything. Two input generations (issue 145):
+          BETA 1 keeps the CLI's single `<n>{s|m|h}` grammar field, BETA 2
+          (the default) splits it into three number fields h/m/s. */}
       {sessionDialogPop.mounted && (
         <div
           className={`modal-overlay${sessionDialogPop.closing ? ' is-closing' : ''}`}
@@ -1968,6 +2107,7 @@ export function SettingsDialog({
                 ? 'How much time should be added to the running session?'
                 : 'How long should the machine stay awake? The session ends by itself — nothing to remember.'}
             </div>
+            {settings.coreSessionBeta === 1 ? (
             <input
               className="text-input"
               data-testid="core-session-duration"
@@ -1982,6 +2122,68 @@ export function SettingsDialog({
                 }
               }}
             />
+            ) : (
+            <div className="core-session-duration">
+              <label className="core-session-duration__unit">
+                <input
+                  className="text-input"
+                  type="number"
+                  min="0"
+                  step="1"
+                  inputMode="numeric"
+                  data-testid="core-session-duration-h"
+                  aria-label="Hours"
+                  autoFocus
+                  value={sessionHours}
+                  onChange={(e) => setSessionHours(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      applySessionDialog()
+                    }
+                  }}
+                />
+                <span aria-hidden="true">h</span>
+              </label>
+              <label className="core-session-duration__unit">
+                <input
+                  className="text-input"
+                  type="number"
+                  min="0"
+                  step="1"
+                  inputMode="numeric"
+                  data-testid="core-session-duration-m"
+                  aria-label="Minutes"
+                  value={sessionMinutes}
+                  onChange={(e) => setSessionMinutes(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      applySessionDialog()
+                    }
+                  }}
+                />
+                <span aria-hidden="true">m</span>
+              </label>
+              <label className="core-session-duration__unit">
+                <input
+                  className="text-input"
+                  type="number"
+                  min="0"
+                  step="1"
+                  inputMode="numeric"
+                  data-testid="core-session-duration-s"
+                  aria-label="Seconds"
+                  value={sessionSeconds}
+                  onChange={(e) => setSessionSeconds(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      applySessionDialog()
+                    }
+                  }}
+                />
+                <span aria-hidden="true">s</span>
+              </label>
+            </div>
+            )}
             {sessionDialogError != null && (
               <p className="settings-status settings-status--error" data-testid="core-session-dialog-error">
                 {sessionDialogError}

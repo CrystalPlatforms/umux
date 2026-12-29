@@ -74,6 +74,13 @@ export type Settings = {
   // (applySettingByKey's 'bg' case, the CLI's twin). Separate persistence:
   // picking one never touches the other.
   bg: 'default' | string
+  // Issue 145: the Core Session length input's generation — 1 (the original
+  // single text field, the CLI `<n>{s|m|h}` grammar) or 2 (three separate
+  // hours/minutes/seconds fields). Default 2; the macOS section's badge
+  // mirrors the value and offers both choices in its dropdown. Junk
+  // coerces to 2 on LOAD; SET is strict (applySettingByKey's
+  // 'core-session-beta' case, the CLI's twin).
+  coreSessionBeta: 1 | 2
 }
 
 // The Livebar's 9-segment pool (plan decision 5) — the same names the Rust
@@ -139,6 +146,7 @@ export const defaultSettings: Settings = {
   livebar: { enabled: true, segments: [...DEFAULT_LIVEBAR_SEGMENTS] },
   accent: 'default',
   bg: 'default',
+  coreSessionBeta: 2,
 }
 
 /// Coerce an unknown invoke payload into a complete Settings object: missing
@@ -233,6 +241,9 @@ export function coerceSettings(raw: unknown): Settings {
     // INDEPENDENT of accent: a junk bg never disturbs a saved accent and
     // vice versa.
     bg: typeof r.bg === 'string' && isStrictAccentHex(r.bg) ? r.bg : 'default',
+    // Issue 145: only 1 or 2 survive; junk (or a legacy file without the
+    // key) loads as 2 — the new default input.
+    coreSessionBeta: r.coreSessionBeta === 1 || r.coreSessionBeta === 2 ? r.coreSessionBeta : 2,
   }
 }
 
@@ -272,6 +283,9 @@ export const SETTING_KEYS: ReadonlyArray<string> = [
   // #166 (v2.1.0 PO round 3): the Background key — the accent contract
   // verbatim against its own independent field.
   'bg',
+  // Issue 145: the Core Session length input's generation — 1 (the single
+  // grammar field) or 2 (three h/m/s fields); the badge menu's round-trip.
+  'core-session-beta',
 ]
 
 export type SettingError = {
@@ -389,6 +403,22 @@ export function applySettingByKey(
         }
       }
       return { ok: true, patch: { agentsViewPlacement: value }, value }
+    }
+    // Issue 145: strict on SET — only 1 or 2 (trimmed); the junk-tolerant
+    // coercion is the LOAD path's (coerceSettings) job, as everywhere.
+    case 'core-session-beta': {
+      const trimmed = value.trim()
+      if (trimmed !== '1' && trimmed !== '2') {
+        return {
+          ok: false,
+          error: {
+            code: 'badParams',
+            message: `invalid core session beta generation "${value}" — use 1 or 2`,
+            next: [],
+          },
+        }
+      }
+      return { ok: true, patch: { coreSessionBeta: trimmed === '1' ? 1 : 2 }, value: trimmed }
     }
     case 'agents-view-split-height': {
       // "auto" clears back to the CSS default — the sidebar-width contract.
@@ -579,6 +609,8 @@ export function readSettingByKey(settings: Settings, key: string): string | null
       return settings.accent
     case 'bg':
       return settings.bg
+    case 'core-session-beta':
+      return String(settings.coreSessionBeta)
     default:
       return null
   }

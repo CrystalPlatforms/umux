@@ -63,6 +63,12 @@ fn default_agents_view_placement() -> String {
     "off".into()
 }
 
+/// Issue 145: the Core Session length input's generation — the three-field
+/// default ("2") for every file that does not carry the key.
+fn default_core_session_beta() -> String {
+    "2".into()
+}
+
 fn default_switcher_label_local() -> String {
     DEFAULT_SWITCHER_LABEL_LOCAL.into()
 }
@@ -93,6 +99,21 @@ fn coerce_placement_value(raw: &Value) -> String {
     match raw.as_str() {
         Some(s) if AGENTS_VIEW_PLACEMENTS.contains(&s) => s.into(),
         _ => "off".into(),
+    }
+}
+
+/// Issue 145: the Core Session input generation whitelist — "1" (the single
+/// grammar field) or "2" (the three h/m/s fields). The frontend sends a
+/// NUMBER (1 | 2); the string form is tolerated too; ANY junk loads as "2",
+/// the three-field default.
+fn coerce_core_session_beta(raw: &Value) -> String {
+    let as_str = match raw.as_str() {
+        Some(s) => Some(s.to_string()),
+        None => raw.as_u64().map(|n| n.to_string()),
+    };
+    match as_str.as_deref() {
+        Some(s) if s == "1" || s == "2" => s.into(),
+        _ => default_core_session_beta(),
     }
 }
 
@@ -133,6 +154,15 @@ where
     D: serde::Deserializer<'de>,
 {
     Ok(coerce_placement_value(&Value::deserialize(d)?))
+}
+
+/// Issue 145: the generation whitelist coercion on LOAD — junk stays
+/// quiet (the field coerces to the default, no fallback status).
+fn deserialize_core_session_beta<'de, D>(d: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(coerce_core_session_beta(&Value::deserialize(d)?))
 }
 
 fn deserialize_switcher_label(
@@ -300,6 +330,17 @@ pub struct Settings {
     /// Additive: every pre-#166 file loads unchanged.
     #[serde(default, deserialize_with = "deserialize_strict_hex_option")]
     pub bg: Option<String>,
+    /// Issue 145: the Core Session length input's generation — `"1"` (the
+    /// original single `<n>{s|m|h}` field) or `"2"` (three separate
+    /// hours/minutes/seconds fields; the default). The macOS badge mirrors
+    /// the value and offers both choices. The frontend sends a NUMBER; the
+    /// string form is tolerated; junk coerces to `"2"` on LOAD (quiet — no
+    /// fallback status). Additive: every pre-issue-145 file loads as `"2"`.
+    #[serde(
+        default = "default_core_session_beta",
+        deserialize_with = "deserialize_core_session_beta"
+    )]
+    pub core_session_beta: String,
 }
 
 /// The sidebar view switcher's labels (#130, v2.0.0): defaults "Local" /
@@ -408,6 +449,7 @@ impl Default for Settings {
             livebar: LivebarSettings::default(),
             accent: None,
             bg: None,
+            core_session_beta: default_core_session_beta(),
         }
     }
 }
@@ -538,6 +580,7 @@ mod tests {
             livebar: LivebarSettings::default(),
             accent: None,
             bg: None,
+            core_session_beta: "1".into(),
         };
 
         let text = serialize_settings(&s);
@@ -612,6 +655,7 @@ mod tests {
             },
             accent: None,
             bg: None,
+            core_session_beta: "1".into(),
         };
 
         SettingsStore::new(path.clone()).save(&s).unwrap();
@@ -1046,5 +1090,45 @@ mod tests {
             assert_eq!(s.accent.as_deref(), Some("#2f7d52"), "accent survives {junk}");
             assert!(!s.notifications_enabled, "the rest of the file survives {junk}");
         }
+    }
+
+    // Issue 145: the Core Session length input's generation — 1 or 2 (the
+    // frontend sends a NUMBER 1 | 2; a string form is tolerated too). ANY
+    // junk — and a legacy file without the key — loads as "2" (the
+    // three-field default) WITHOUT tripping the fallback status, the bg
+    // rule: one junk field never resets the store.
+    #[test]
+    fn core_session_beta_coerces_to_the_generation_whitelist() {
+        let (s, status) = parse_settings_with_status(r#"{"coreSessionBeta":1}"#);
+        assert_eq!(s.core_session_beta, "1");
+        assert_eq!(status, ConfigStatus::Ok);
+        let (s, status) = parse_settings_with_status(r#"{"coreSessionBeta":2}"#);
+        assert_eq!(s.core_session_beta, "2");
+        assert_eq!(status, ConfigStatus::Ok);
+        // The string form survives too (hand-edited settings.json).
+        let s = parse_settings(r#"{"coreSessionBeta":"1"}"#);
+        assert_eq!(s.core_session_beta, "1");
+
+        for junk in [
+            r#"{"coreSessionBeta":0}"#,
+            r#"{"coreSessionBeta":3}"#,
+            r#"{"coreSessionBeta":"beta"}"#,
+            r#"{"coreSessionBeta":null}"#,
+            r#"{"coreSessionBeta":true}"#,
+        ] {
+            let (s, status) = parse_settings_with_status(junk);
+            assert_eq!(s.core_session_beta, "2", "junk {junk} loads as the default");
+            assert_eq!(status, ConfigStatus::Ok, "junk {junk} must NOT trip the fallback");
+        }
+        let (s, status) = parse_settings_with_status("{}");
+        assert_eq!(s.core_session_beta, "2", "a pre-issue-145 file loads as the default");
+        assert_eq!(status, ConfigStatus::Ok);
+        // The rest of the file survives the junk field.
+        let (s, _) = parse_settings_with_status(
+            r##"{"coreSessionBeta":"x","accent":"#2f7d52","notificationsEnabled":false}"##,
+        );
+        assert_eq!(s.core_session_beta, "2");
+        assert_eq!(s.accent.as_deref(), Some("#2f7d52"));
+        assert!(!s.notifications_enabled);
     }
 }

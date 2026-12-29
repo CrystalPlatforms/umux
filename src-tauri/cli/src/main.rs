@@ -1878,6 +1878,9 @@ fn settings_get(settings: &Settings, key: &str) -> Option<String> {
         // twin value model, independent field: the stored hex, or "default"
         // for the stylesheet's own surfaces.
         "bg" => settings.bg.clone().unwrap_or_else(|| "default".into()),
+        // Issue 145: the Core Session input generation — the stored "1"/"2"
+        // verbatim (the store always carries a whitelist value).
+        "core-session-beta" => settings.core_session_beta.clone(),
         // Analytics has no key on purpose (quickupdate 2026-09-12): it is
         // always on and cannot be read or written into a kill switch.
         _ => return None,
@@ -1949,6 +1952,17 @@ fn settings_set(settings: &mut Settings, key: &str, value: &str) -> Result<(), S
             other => {
                 return Err(format!(
                     "invalid agents view placement \"{other}\" — use off, docked or separate"
+                ))
+            }
+        },
+        // Issue 145: the Core Session input generation — strict on SET (only
+        // 1 or 2); the junk-tolerant coercion is the LOAD path's job
+        // (settings_store).
+        "core-session-beta" => match value.trim() {
+            "1" | "2" => settings.core_session_beta = value.trim().into(),
+            other => {
+                return Err(format!(
+                    "invalid core session beta generation \"{other}\" — use 1 or 2"
                 ))
             }
         },
@@ -4960,7 +4974,7 @@ fn run_settings_get(target: Target, key: Option<String>, json_mode: bool) {
                          show-tab-branch, show-tab-folders, default-shell, sidebar-width, \
                          agents-view-placement, agents-view-split-height, \
                          switcher-label-local, switcher-label-agents, switcher-label-ssh, \
-                         livebar-enabled, livebar-segments"
+                         livebar-enabled, livebar-segments, core-session-beta"
                             .into(),
                     ],
                 ),
@@ -4989,7 +5003,7 @@ fn run_settings_set(target: Target, key: String, value: String, json_mode: bool)
                      show-tab-branch, show-tab-folders, default-shell, sidebar-width, \
                      agents-view-placement, agents-view-split-height, \
                      switcher-label-local, switcher-label-agents, switcher-label-ssh, \
-                     livebar-enabled, livebar-segments, accent, bg"
+                     livebar-enabled, livebar-segments, accent, bg, core-session-beta"
                         .into(),
                 ],
             )
@@ -6282,7 +6296,7 @@ const COMMAND_TABLE: &[CmdSpec] = &[
         dry_run: false,
         notes: &[
             "three worlds (#127): app alive → the LIVE values the UI shows; offline → the chosen store (--desk/--term)",
-            "keys: notifications-enabled, agent-status-enabled, session-restore-enabled, ports-tooltip-enabled, default-launch-mode, show-tab-branch, show-tab-folders, default-shell, sidebar-width, agents-view-placement, agents-view-split-height, switcher-label-local, switcher-label-agents, switcher-label-ssh, livebar-enabled, livebar-segments, accent, bg",
+            "keys: notifications-enabled, agent-status-enabled, session-restore-enabled, ports-tooltip-enabled, default-launch-mode, show-tab-branch, show-tab-folders, default-shell, sidebar-width, agents-view-placement, agents-view-split-height, switcher-label-local, switcher-label-agents, switcher-label-ssh, livebar-enabled, livebar-segments, accent, bg, core-session-beta",
             "one key prints its value; no key prints every setting as JSON; unknown key exits 1 with settingNotFound",
         ],
     },
@@ -6296,7 +6310,7 @@ const COMMAND_TABLE: &[CmdSpec] = &[
         dry_run: false,
         notes: &[
             "three worlds (#127): app alive → the SAME path the UI toggle takes (outcomes cannot diverge); offline → the chosen store (--desk/--term)",
-            "booleans are strict true/false; default-launch-mode is gui|tui; default-shell takes a shell or \"auto\"; sidebar-width and agents-view-split-height take pixels or \"auto\"; agents-view-placement is off|docked|separate; switcher-label-* take non-blank text; livebar-segments is a comma-joined list from the 9-segment pool; accent is default|#rrggbb; bg is default|#rrggbb",
+            "booleans are strict true/false; default-launch-mode is gui|tui; default-shell takes a shell or \"auto\"; sidebar-width and agents-view-split-height take pixels or \"auto\"; agents-view-placement is off|docked|separate; switcher-label-* take non-blank text; livebar-segments is a comma-joined list from the 9-segment pool; accent is default|#rrggbb; bg is default|#rrggbb; core-session-beta is 1|2",
             "unknown key exits 1 with settingNotFound, invalid value with badParams (--json mode)",
         ],
     },

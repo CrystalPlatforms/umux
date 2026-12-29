@@ -675,3 +675,71 @@ describe('the bg key (#166, v2.1.0 PO round 3)', () => {
     expect(readAllSettings(s)['bg']).toBe('#112233')
   })
 })
+
+// --- issue 145: the core-session-beta key ------------------------------------
+//
+// The Core Session length input's generation: 1 (the original single
+// `<n>{s|m|h}` field) or 2 (three separate hours/minutes/seconds fields).
+// Default 2 — the badge menu issue 145 asks for makes both reachable. SET
+// is strict (junk refused naming the two valid values); LOAD is
+// junk-tolerant (anything else coerces to 2, never a broken dialog).
+describe('the core-session-beta key (issue 145)', () => {
+  it('the default generation is BETA 2 (the three-field input)', () => {
+    expect(defaultSettings.coreSessionBeta).toBe(2)
+  })
+
+  it('coerceSettings: only 1 or 2 survive; ANY junk (and a legacy file) loads as 2', () => {
+    expect(coerceSettings({ coreSessionBeta: 1 }).coreSessionBeta).toBe(1)
+    expect(coerceSettings({ coreSessionBeta: 2 }).coreSessionBeta).toBe(2)
+    for (const junk of [0, 3, '1', '2', true, null]) {
+      expect(coerceSettings({ coreSessionBeta: junk }).coreSessionBeta, JSON.stringify(junk)).toBe(
+        2,
+      )
+    }
+    expect(coerceSettings({}).coreSessionBeta).toBe(2) // a pre-issue-145 file
+  })
+
+  it('junk generation never resets the other settings — accent included', () => {
+    const loaded = coerceSettings({ accent: '#2f7d52', coreSessionBeta: 'x', showTabFolders: true })
+    expect(loaded.coreSessionBeta).toBe(2)
+    expect(loaded.accent).toBe('#2f7d52')
+    expect(loaded.showTabFolders).toBe(true)
+  })
+
+  it('applySettingByKey: 1 and 2 persist (trimmed)', () => {
+    expect(applySettingByKey('core-session-beta', '1')).toEqual({
+      ok: true,
+      patch: { coreSessionBeta: 1 },
+      value: '1',
+    })
+    expect(applySettingByKey('core-session-beta', '2')).toEqual({
+      ok: true,
+      patch: { coreSessionBeta: 2 },
+      value: '2',
+    })
+    expect(applySettingByKey('core-session-beta', ' 1 ')).toEqual({
+      ok: true,
+      patch: { coreSessionBeta: 1 },
+      value: '1',
+    })
+  })
+
+  it('applySettingByKey: junk is REFUSED naming the two valid values (strict on SET)', () => {
+    for (const junk of ['0', '3', 'beta', '']) {
+      const out = applySettingByKey('core-session-beta', junk)
+      expect(out.ok, JSON.stringify(junk)).toBe(false)
+      if (!out.ok) {
+        expect(out.error.code).toBe('badParams')
+        expect(out.error.message).toContain('use 1 or 2')
+      }
+    }
+  })
+
+  it('the key joins the CLI/app mapping and round-trips through get', () => {
+    expect(SETTING_KEYS).toContain('core-session-beta')
+    const s: Settings = { ...defaultSettings, coreSessionBeta: 1 }
+    expect(readSettingByKey(s, 'core-session-beta')).toBe('1')
+    expect(readSettingByKey({ ...s, coreSessionBeta: 2 }, 'core-session-beta')).toBe('2')
+    expect(readAllSettings(s)['core-session-beta']).toBe('1')
+  })
+})
