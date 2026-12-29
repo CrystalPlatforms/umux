@@ -28,8 +28,11 @@
 
 import { describe, expect, it } from 'vitest'
 import {
+  ALL_ACTION_IDS,
   BINDINGS_COVER_EVERY_ACTION,
   DEFAULT_BINDINGS,
+  MENU_ACTIONS,
+  MENU_REGISTRY_COVERS_EVERY_ACTION,
   REGISTRY,
   REGISTRY_COVERS_EVERY_ACTION,
   SHORTCUT_ACTIONS,
@@ -42,6 +45,7 @@ import {
   parseChord,
   shortcutActionKey,
   type ActionDef,
+  type MenuActionDef,
 } from './actionRegistry'
 
 // The ids in REGISTRY order — the display order the palette and the editor
@@ -320,5 +324,49 @@ describe('findBindingConflict (the blocked save, decision 5)', () => {
     // The same for an overridden chord being re-saved.
     const overrides = { 'split-vertical': 'Ctrl+Shift+Q' }
     expect(findBindingConflict('Ctrl+Shift+Q', overrides, 'split-vertical')).toBeNull()
+  })
+})
+
+// --- The menu-only defs (v2.3.0, #82–#84) -------------------------------------
+//
+// The menus are the registry's THIRD consumer. Their actions are NOT
+// rebindable: they live in MENU_ACTIONS and never touch SHORTCUT_ACTIONS or
+// DEFAULT_BINDINGS — the Rust store mirrors SHORTCUT_ACTIONS 1:1, so a
+// menu-only id reaching that list would silently grow the backend surface
+// (the parity contract fails on both sides).
+describe('MENU_ACTIONS (the menu-only defs, v2.3.0)', () => {
+  it('covers every MenuActionId exactly once, descriptive only', () => {
+    expect(MENU_REGISTRY_COVERS_EVERY_ACTION).toBe(true)
+    const ids = MENU_ACTIONS.map((e) => e.id)
+    expect(new Set(ids).size).toBe(ids.length)
+    for (const entry of MENU_ACTIONS as ReadonlyArray<MenuActionDef>) {
+      expect(Object.keys(entry).sort()).toEqual(['group', 'icon', 'id', 'keywords', 'label'])
+      expect(entry.keywords.length).toBeGreaterThan(0)
+      expect(entry.keywords.every((k) => k === k.toLowerCase())).toBe(true)
+    }
+  })
+
+  it('never enters the rebindable surface — SHORTCUT_ACTIONS stays 11, DEFAULT_BINDINGS too', () => {
+    // The Rust parity contract: the store mirrors SHORTCUT_ACTIONS 1:1 —
+    // a menu-only id in either list is a backend change, not a menu entry.
+    expect(SHORTCUT_ACTIONS).toHaveLength(11)
+    expect(Object.keys(DEFAULT_BINDINGS)).toHaveLength(11)
+    const menuOnly = new Set<string>(MENU_ACTIONS.map((e) => e.id))
+    for (const id of SHORTCUT_ACTIONS) expect(menuOnly.has(id), id).toBe(false)
+    for (const id of Object.keys(DEFAULT_BINDINGS)) expect(menuOnly.has(id), id).toBe(false)
+  })
+
+  it('groups rows in menu-section order File → Edit → View → Help', () => {
+    const groups = MENU_ACTIONS.map((e) => e.group)
+    const firstSeen = [...new Set(groups)]
+    expect(firstSeen).toEqual(['File', 'Edit', 'View', 'Help'])
+  })
+
+  it('ALL_ACTION_IDS is the rebindable 11 plus these, with no overlap', () => {
+    expect(ALL_ACTION_IDS).toEqual([
+      ...REGISTRY.map((d) => d.id),
+      ...MENU_ACTIONS.map((d) => d.id),
+    ])
+    expect(new Set(ALL_ACTION_IDS).size).toBe(ALL_ACTION_IDS.length)
   })
 })

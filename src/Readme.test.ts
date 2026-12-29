@@ -100,4 +100,30 @@ describe("README (Phase 21 / Issue #22, AC1)", () => {
         expect(contrib, "a contributing section must exist").toBeTruthy();
         expect(contrib![1].trim().length).toBeGreaterThan(0);
     });
+
+    // v2.3.0 (R2): the menus and pinned-tab rebuild are user-facing features
+    // the README must document end-to-end, per platform, with no claims
+    // beyond what shipped.
+    it("documents the menus and pinned tabs (v2.3.0)", () => {
+        const s = sections(readme);
+        const menus = Object.entries(s).find(([k]) => k.includes("menu"));
+        expect(menus, "a menus section must exist").toBeTruthy();
+        expect(menus![1].trim().length).toBeGreaterThan(0);
+        const pinned = Object.entries(s).find(([k]) => k.includes("pinned"));
+        expect(pinned, "a pinned tabs section must exist").toBeTruthy();
+        expect(pinned![1].trim().length).toBeGreaterThan(0);
+        // Per-platform shape: the native bar on macOS, the ☰ dropdown on
+        // Windows/Linux.
+        expect(readme).toMatch(/menu bar/i);
+        expect(readme).toMatch(/☰/);
+        // The pinned-tab rules: the pin replaces the close button (not a
+        // button), unclosable until unpinned (batch included), pinned-first
+        // through drags and restarts.
+        const pinnedBody = pinned![1].toLowerCase();
+        expect(pinnedBody).toMatch(/pin/);
+        expect(pinnedBody).toMatch(/close/);
+        expect(pinnedBody).toMatch(/unpin/);
+        // The shortcut lines follow the rebinding.
+        expect(readme).toMatch(/rebind/i);
+    });
 });

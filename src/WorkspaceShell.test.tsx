@@ -169,7 +169,9 @@ vi.mock('./TerminalSurface', () => ({
 
 import { WorkspaceShell } from './WorkspaceShell'
 import { COLOR_PALETTE } from './workspaces'
-import { WHATS_NEW_STORAGE_KEY } from './whatsNew'
+import { WHATS_NEW_STORAGE_KEY, WHATS_NEW_LINKS } from './whatsNew'
+import { menuSectionsFor } from './appMenus'
+import { ALL_ACTION_IDS, effectiveBindings } from './actionRegistry'
 
 /// Open the sidebar's create form via the header "+" dropdown (round 2:
 /// ONE button unfolds the New workspace / New group choice).
@@ -6710,5 +6712,675 @@ describe('command palette integration (v2.2.0, #175)', () => {
     expect(screen.getByTestId('command-palette')).toBeInTheDocument()
     const input = screen.getByTestId('command-palette-input') as HTMLInputElement
     expect(input.value).toBe('')
+  })
+})
+
+// --- v2.3.0: the ☰ app menu dropdown (Windows/Linux, #83) + the menu-only
+// dispatch seams (#82–#84) -----------------------------------------------
+//
+// The dropdown renders the SAME resolved map the macOS native bar builds
+// from (menuSectionsFor('other')); execution is ONE dispatch path — the 11
+// rebindable ids through dispatchShortcut, the menu-only ids through
+// dispatchMenuAction onto the seams that already exist (applySettingByKey,
+// the Settings deep links, addTabInShell, the opener, the focused panel's
+// clipboard event). Assumptions pinned:
+//  - the button renders on the default (non-mac) UA and is ABSENT on a mac
+//    UA (the native bar replaces it — the platform gate);
+//  - the rendered tree mirrors menuSectionsFor('other') section by section;
+//  - a rebindable entry dispatches through the keyboard path (a palette
+//    entry creates a workspace), a menu-only one through its seam;
+//  - checkmarks read the LIVE settings — a flip flips the next open's check;
+//  - the binding column follows an effective override;
+//  - the Help links open through the opener; Copy/Paste ADDRESS the focused
+//    panel over the 'umux:menu-clipboard' CustomEvent (TerminalSurface
+//    listens — the real clipboard paths stay the surface's business);
+//  - a shell pick spawns exactly one local tab in that shell (addTabInShell,
+//    the arrow-dropdown's path).
+describe('the ☰ app menu dropdown (v2.3.0, #83)', () => {
+  const MAC_UA =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15'
+
+  beforeEach(() => {
+    invokeMock.mockReset()
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_workspaces')
+        return Promise.resolve({ workspaces: [{ id: 'ws-1', name: 'alpha' }] })
+      return Promise.resolve(undefined)
+    })
+  })
+
+  const lastSavePayload = (cmd: string): Record<string, unknown> => {
+    const calls = invokeMock.mock.calls.filter((c) => c[0] === cmd)
+    expect(calls.length, `${cmd} should have been called`).toBeGreaterThan(0)
+    return calls[calls.length - 1][1] as Record<string, unknown>
+  }
+
+  const openAppMenu = async (): Promise<HTMLElement> => {
+    fireEvent.click(screen.getByTestId('app-menu-button'))
+    return await screen.findByTestId('app-menu')
+  }
+
+  const labelsUnder = (menu: HTMLElement, sectionLabel: string): string[] => {
+    const section = Array.from(menu.querySelectorAll('.app-menu-section')).find(
+      (el) => el.querySelector('.app-menu-section-label')?.textContent === sectionLabel,
+    )
+    if (section == null) throw new Error(`no section ${sectionLabel}`)
+    return Array.from(section.querySelectorAll('.app-menu-item__label')).map(
+      (el) => el.textContent ?? '',
+    )
+  }
+
+  it('renders the ☰ button on Windows/Linux and opens the shared map', async () => {
+    render(<WorkspaceShell />)
+    await screen.findByTestId('panel-ws-1')
+
+    const menu = await openAppMenu()
+    const headers = Array.from(menu.querySelectorAll('.app-menu-section-label')).map(
+      (el) => el.textContent,
+    )
+    expect(headers).toEqual(['File', 'Edit', 'View', 'Help'])
+  })
+
+  it('the button is ABSENT on a macOS UA — the native bar replaces it', async () => {
+    const realUA = window.navigator.userAgent
+    Object.defineProperty(window.navigator, 'userAgent', {
+      value: MAC_UA,
+      configurable: true,
+    })
+    try {
+      render(<WorkspaceShell />)
+      await screen.findByTestId('panel-ws-1')
+      expect(screen.queryByTestId('app-menu-button')).toBeNull()
+    } finally {
+      Object.defineProperty(window.navigator, 'userAgent', {
+        value: realUA,
+        configurable: true,
+      })
+    }
+  })
+
+  it('mirrors menuSectionsFor("other") — every action of the map, section by section', async () => {
+    render(<WorkspaceShell />)
+    await screen.findByTestId('panel-ws-1')
+    const menu = await openAppMenu()
+
+    // The shells list resolves empty under the default mocks (no list_shells
+    // answer), so the picker submenu carries no items — the same sources the
+    // shell feeds the resolver (the links map github → repo here).
+    const expected = menuSectionsFor(
+      'other',
+      {
+        shells: [],
+        links: {
+          website: WHATS_NEW_LINKS.website,
+          repo: WHATS_NEW_LINKS.github,
+          changelog: WHATS_NEW_LINKS.changelog,
+        },
+      },
+      effectiveBindings({}),
+    )
+    for (const section of expected) {
+      const want = section.items
+        .filter((i) => i.kind === 'action' || i.kind === 'menu-action' || i.kind === 'submenu')
+        .map((i) => ('label' in i ? i.label : ''))
+      expect(labelsUnder(menu, section.label)).toEqual(want)
+    }
+    // The #84 rendered half: the 22 registered actions are the map's width,
+    // and the menu carries each section's full resolution.
+    expect(ALL_ACTION_IDS).toHaveLength(22)
+    expect(labelsUnder(menu, 'Help')).toEqual(['Website', 'GitHub repository', 'Changelog'])
+  })
+
+  it('a rebindable entry dispatches through dispatchShortcut and closes the menu', async () => {
+    render(<WorkspaceShell />)
+    await screen.findByTestId('panel-ws-1')
+    const menu = await openAppMenu()
+
+    fireEvent.click(
+      Array.from(menu.querySelectorAll('.app-menu-item')).find(
+        (el) => el.querySelector('.app-menu-item__label')?.textContent === 'New workspace',
+      ) as HTMLElement,
+    )
+
+    // The keyboard path's semantics: a workspace is created and persisted.
+    await waitFor(() => {
+      const payload = lastSavePayload('save_workspaces') as {
+        workspaces: unknown[]
+      }
+      expect(payload.workspaces).toHaveLength(2)
+    })
+    // The popPresence exit takes the dropdown down.
+    await waitFor(() => expect(screen.queryByTestId('app-menu')).toBeNull())
+  })
+
+  it('Open settings dispatches and closes the menu', async () => {
+    render(<WorkspaceShell />)
+    await screen.findByTestId('panel-ws-1')
+    const menu = await openAppMenu()
+
+    fireEvent.click(
+      Array.from(menu.querySelectorAll('.app-menu-item')).find(
+        (el) => el.querySelector('.app-menu-item__label')?.textContent === 'Open settings',
+      ) as HTMLElement,
+    )
+    expect(await screen.findByTestId('settings-dialog')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByTestId('app-menu')).toBeNull())
+  })
+
+  it('the shortcut-editor entry deep-links Settings to the Shortcuts view', async () => {
+    render(<WorkspaceShell />)
+    await screen.findByTestId('panel-ws-1')
+    const menu = await openAppMenu()
+
+    fireEvent.click(
+      Array.from(menu.querySelectorAll('.app-menu-item')).find(
+        (el) => el.querySelector('.app-menu-item__label')?.textContent === 'Shortcut editor',
+      ) as HTMLElement,
+    )
+    expect(await screen.findByTestId('settings-dialog')).toBeInTheDocument()
+    // The dialog opens AT the editor, not on the main page.
+    expect(screen.getByTestId('shortcuts-section')).toBeInTheDocument()
+  })
+
+  it('the view-labels entry with placement off falls back to the Settings main view', async () => {
+    render(<WorkspaceShell />)
+    await screen.findByTestId('panel-ws-1')
+    const menu = await openAppMenu()
+
+    fireEvent.click(
+      Array.from(menu.querySelectorAll('.app-menu-item')).find(
+        (el) => el.querySelector('.app-menu-item__label')?.textContent === 'Customize view labels',
+      ) as HTMLElement,
+    )
+    expect(await screen.findByTestId('settings-dialog')).toBeInTheDocument()
+    // Main view — NOT the shortcuts editor, and no in-place rename (the
+    // switcher tabs are not rendered under 'off').
+    expect(screen.queryByTestId('shortcuts-section')).toBeNull()
+  })
+
+  it('the view-labels entry with placement separate starts the in-place rename', async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_settings')
+        return Promise.resolve({ agentsViewPlacement: 'separate' })
+      if (cmd === 'load_workspaces')
+        return Promise.resolve({ workspaces: [{ id: 'ws-1', name: 'alpha' }] })
+      return Promise.resolve(undefined)
+    })
+    render(<WorkspaceShell />)
+    await screen.findByTestId('panel-ws-1')
+    const menu = await openAppMenu()
+
+    fireEvent.click(
+      Array.from(menu.querySelectorAll('.app-menu-item')).find(
+        (el) => el.querySelector('.app-menu-item__label')?.textContent === 'Customize view labels',
+      ) as HTMLElement,
+    )
+    // No dialog — the switcher tab's own rename field goes inline.
+    await waitFor(() => expect(screen.queryByTestId('app-menu')).toBeNull())
+    expect(screen.queryByTestId('settings-dialog')).toBeNull()
+    const input = await screen.findByLabelText('Rename Local view')
+    fireEvent.change(input, { target: { value: 'Ops' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+
+    await waitFor(() => {
+      const payload = lastSavePayload('save_settings') as {
+        settings: { switcherLabels: { local: string } }
+      }
+      expect(payload.settings.switcherLabels.local).toBe('Ops')
+    })
+  })
+
+  it('the view-labels entry with placement docked renames the Local header', async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_settings')
+        return Promise.resolve({ agentsViewPlacement: 'docked' })
+      if (cmd === 'load_workspaces')
+        return Promise.resolve({ workspaces: [{ id: 'ws-1', name: 'alpha' }] })
+      return Promise.resolve(undefined)
+    })
+    render(<WorkspaceShell />)
+    await screen.findByTestId('panel-ws-1')
+    const menu = await openAppMenu()
+
+    fireEvent.click(
+      Array.from(menu.querySelectorAll('.app-menu-item')).find(
+        (el) => el.querySelector('.app-menu-item__label')?.textContent === 'Customize view labels',
+      ) as HTMLElement,
+    )
+    expect(await screen.findByLabelText('Rename Local section')).toBeInTheDocument()
+    expect(screen.queryByTestId('settings-dialog')).toBeNull()
+  })
+
+  it('a toggle applies through applySettingByKey and the next open carries the flipped check', async () => {
+    render(<WorkspaceShell />)
+    await screen.findByTestId('panel-ws-1')
+    const row = (menu: HTMLElement) =>
+      Array.from(menu.querySelectorAll('.app-menu-item')).find(
+        (el) => el.querySelector('.app-menu-item__label')?.textContent === 'Show git branches on tabs',
+      ) as HTMLElement
+
+    // showTabBranch defaults ON — the check is present.
+    let menu = await openAppMenu()
+    expect(row(menu).querySelector('.app-menu-item__check svg')).not.toBeNull()
+    fireEvent.click(row(menu))
+
+    // The ONE mapping persisted the flip.
+    await waitFor(() => {
+      const payload = lastSavePayload('save_settings') as {
+        settings: { showTabBranch: boolean }
+      }
+      expect(payload.settings.showTabBranch).toBe(false)
+    })
+    await waitFor(() => expect(screen.queryByTestId('app-menu')).toBeNull())
+
+    // The check reads live settings — the next open shows it gone.
+    menu = await openAppMenu()
+    expect(row(menu).querySelector('.app-menu-item__check svg')).toBeNull()
+  })
+
+  it('the placement submenu applies its value through the settings mapping', async () => {
+    render(<WorkspaceShell />)
+    await screen.findByTestId('panel-ws-1')
+    const menu = await openAppMenu()
+
+    fireEvent.click(
+      Array.from(menu.querySelectorAll('.app-menu-item')).find(
+        (el) => el.querySelector('.app-menu-item__label')?.textContent === 'Agents View placement',
+      ) as HTMLElement,
+    )
+    const entries = Array.from(
+      document.querySelectorAll('.app-menu-flyout .app-menu-item'),
+    ) as HTMLElement[]
+    expect(entries).toHaveLength(3)
+    fireEvent.click(entries[1]) // docked — the map's order off/docked/separate
+
+    await waitFor(() => {
+      const payload = lastSavePayload('save_settings') as {
+        settings: { agentsViewPlacement: string }
+      }
+      expect(payload.settings.agentsViewPlacement).toBe('docked')
+    })
+  })
+
+  it('the Help links open through the opener', async () => {
+    render(<WorkspaceShell />)
+    await screen.findByTestId('panel-ws-1')
+
+    const clickRow = async (label: string) => {
+      const menu = await openAppMenu()
+      fireEvent.click(
+        Array.from(menu.querySelectorAll('.app-menu-item')).find(
+          (el) => el.querySelector('.app-menu-item__label')?.textContent === label,
+        ) as HTMLElement,
+      )
+      await waitFor(() => expect(screen.queryByTestId('app-menu')).toBeNull())
+    }
+
+    await clickRow('Website')
+    expect(openUrlMock).toHaveBeenCalledWith('https://umux.pages.dev')
+    await clickRow('GitHub repository')
+    expect(openUrlMock).toHaveBeenCalledWith('https://github.com/CrystalPlatforms/umux')
+    await clickRow('Changelog')
+    expect(openUrlMock).toHaveBeenCalledWith('https://github.com/CrystalPlatforms/umux/releases')
+  })
+
+  it('the binding column follows an effective override', async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_settings')
+        return Promise.resolve({ shortcuts: { 'new-workspace': 'Ctrl+Shift+D' } })
+      if (cmd === 'load_workspaces')
+        return Promise.resolve({ workspaces: [{ id: 'ws-1', name: 'alpha' }] })
+      return Promise.resolve(undefined)
+    })
+    render(<WorkspaceShell />)
+    await screen.findByTestId('panel-ws-1')
+    const menu = await openAppMenu()
+
+    const row = Array.from(menu.querySelectorAll('.app-menu-item')).find(
+      (el) => el.querySelector('.app-menu-item__label')?.textContent === 'New workspace',
+    ) as HTMLElement
+    expect(row.querySelector('.app-menu-item__binding')?.textContent).toBe('Ctrl+Shift+D')
+  })
+
+  it('Copy/Paste address the focused panel over the clipboard CustomEvent', async () => {
+    render(<WorkspaceShell />)
+    await screen.findByTestId('panel-ws-1')
+
+    const events: Array<{ panelId: string; action: string }> = []
+    const handler = (e: Event) => events.push((e as CustomEvent).detail)
+    window.addEventListener('umux:menu-clipboard', handler)
+
+    const clickRow = async (label: string) => {
+      const menu = await openAppMenu()
+      fireEvent.click(
+        Array.from(menu.querySelectorAll('.app-menu-item')).find(
+          (el) => el.querySelector('.app-menu-item__label')?.textContent === label,
+        ) as HTMLElement,
+      )
+      await waitFor(() => expect(screen.queryByTestId('app-menu')).toBeNull())
+    }
+
+    try {
+      await clickRow('Copy')
+      expect(events).toEqual([{ panelId: expect.any(String), action: 'copy' }])
+      await clickRow('Paste')
+      expect(events).toHaveLength(2)
+      expect(events[1]).toEqual({
+        panelId: events[0].panelId, // the same focused panel both times
+        action: 'paste',
+      })
+    } finally {
+      window.removeEventListener('umux:menu-clipboard', handler)
+    }
+  })
+
+  it('a shell pick spawns exactly one local tab in that shell', async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_workspaces')
+        return Promise.resolve({ workspaces: [{ id: 'ws-1', name: 'alpha' }] })
+      if (cmd === 'list_shells')
+        return Promise.resolve([
+          { path: '/bin/bash', source: 'path' },
+          { path: '/usr/bin/zsh', source: 'etcShells' },
+        ])
+      return Promise.resolve(undefined)
+    })
+    render(<WorkspaceShell />)
+    await screen.findByTestId('panel-ws-1')
+    const menu = await openAppMenu()
+
+    fireEvent.click(
+      Array.from(menu.querySelectorAll('.app-menu-item')).find(
+        (el) => el.querySelector('.app-menu-item__label')?.textContent === 'New tab in shell',
+      ) as HTMLElement,
+    )
+    const flyLabels = Array.from(
+      document.querySelectorAll('.app-menu-flyout .app-menu-item__label'),
+    ).map((el) => el.textContent)
+    expect(flyLabels).toEqual(['Bash', 'Zsh'])
+
+    fireEvent.click(
+      Array.from(
+        document.querySelectorAll('.app-menu-flyout .app-menu-item'),
+      ).find((el) => el.querySelector('.app-menu-item__label')?.textContent === 'Zsh') as HTMLElement,
+    )
+
+    await waitFor(() => {
+      const payload = lastSavePayload('save_workspaces') as {
+        workspaces: Array<{ id: string; tabs?: Array<{ shell?: string }> }>
+      }
+      const tabs = payload.workspaces.find((w) => w.id === 'ws-1')?.tabs ?? []
+      expect(tabs).toHaveLength(2)
+      expect(tabs[1].shell).toBe('/usr/bin/zsh')
+    })
+  })
+})
+
+// --- v2.3.0: pinned tabs unclosable + the pin slot (#102/#103) ----------------
+//
+// The pin REPLACES the close X (a non-interactive span, not a disabled
+// button), "Close tab" is disabled with the pin hint (pinned wins over the
+// last-tab rule), requestCloseTab carries the defensive guard, and the batch
+// Close/Sleep skip pinned tabs — an all-pinned selection renders both
+// disabled; the confirmation names the skipped count. Workspace close is
+// untouched: a workspace with pinned tabs inside still closes.
+describe('pinned tabs: unclosable + the pin slot (v2.3.0, #102/#103)', () => {
+  beforeEach(() => {
+    invokeMock.mockReset()
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_workspaces')
+        return Promise.resolve({ workspaces: [{ id: 'ws-1', name: 'alpha' }] })
+      return Promise.resolve(undefined)
+    })
+  })
+
+  const lastSavePayload = (cmd: string): Record<string, unknown> => {
+    const calls = invokeMock.mock.calls.filter((c) => c[0] === cmd)
+    expect(calls.length, `${cmd} should have been called`).toBeGreaterThan(0)
+    return calls[calls.length - 1][1] as Record<string, unknown>
+  }
+
+  /// Seed ONE workspace with N named tabs.
+  const seedTabs = (names: string[]) => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_workspaces')
+        return Promise.resolve({
+          workspaces: [
+            {
+              id: 'ws-1',
+              name: 'alpha',
+              tabs: names.map((n, i) => ({
+                id: `t-${i + 1}`,
+                name: n,
+                layout: { kind: 'leaf', id: `p-${i + 1}` },
+              })),
+            },
+          ],
+        })
+      return Promise.resolve(undefined)
+    })
+  }
+
+  const tabByName = (panel: HTMLElement, name: string): HTMLElement => {
+    const el = within(panel)
+      .getAllByRole('tab')
+      .find((t) => t.querySelector('.tab-name')?.textContent === name)
+    if (el == null) throw new Error(`no tab named ${name}`)
+    return el
+  }
+
+  const pinViaMenu = async (panel: HTMLElement, name: string) => {
+    fireEvent.contextMenu(tabByName(panel, name))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^pin tab$/i }))
+    await waitFor(() =>
+      expect(
+        tabByName(panel, name).querySelector('.tab-pin-slot'),
+      ).not.toBeNull(),
+    )
+  }
+
+  it('a pinned tab renders the pin slot and NO close button; unpinning restores the X', async () => {
+    seedTabs(['one', 'two'])
+    render(<WorkspaceShell />)
+    const panel = await screen.findByTestId('panel-ws-1')
+
+    await pinViaMenu(panel, 'one')
+
+    const pinned = tabByName(panel, 'one')
+    expect(pinned.querySelector('.tab-pin-slot')).not.toBeNull()
+    expect(pinned.querySelector('button.tab-close')).toBeNull()
+
+    // Unpin brings the X back and removes the slot.
+    fireEvent.contextMenu(pinned)
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^unpin tab$/i }))
+    await waitFor(() => {
+      const unpinned = tabByName(panel, 'one')
+      expect(unpinned.querySelector('button.tab-close')).not.toBeNull()
+      expect(unpinned.querySelector('.tab-pin-slot')).toBeNull()
+    })
+  })
+
+  it('clicking the pin slot changes nothing (a plain indicator, not a button)', async () => {
+    seedTabs(['one', 'two'])
+    render(<WorkspaceShell />)
+    const panel = await screen.findByTestId('panel-ws-1')
+    await pinViaMenu(panel, 'one')
+    const savesBefore = invokeMock.mock.calls.filter((c) => c[0] === 'save_workspaces').length
+
+    const pinned = tabByName(panel, 'one')
+    fireEvent.click(pinned.querySelector('.tab-pin-slot') as HTMLElement)
+
+    // Still pinned, still leading, no new persistence.
+    expect(pinned.querySelector('.tab-pin-slot')).not.toBeNull()
+    expect(
+      invokeMock.mock.calls.filter((c) => c[0] === 'save_workspaces'),
+    ).toHaveLength(savesBefore)
+    expect(
+      within(panel).getAllByRole('tab')[0].querySelector('.tab-pin-slot'),
+    ).not.toBeNull()
+  })
+
+  it('"Close tab" is disabled with the pin hint; pinned wins over the last-tab rule', async () => {
+    seedTabs(['only'])
+    render(<WorkspaceShell />)
+    const panel = await screen.findByTestId('panel-ws-1')
+    await pinViaMenu(panel, 'only')
+
+    // Pinned AND the last tab — the stricter guard names the way out.
+    fireEvent.contextMenu(tabByName(panel, 'only'))
+    const closeItem = await screen.findByRole('menuitem', { name: /^close tab$/i })
+    expect(closeItem).toBeDisabled()
+    expect(closeItem.title).toBe('Unpin the tab to close it')
+
+    // Unpin (still the only tab) — the last-tab rule takes over.
+    fireEvent.click(screen.getByRole('menuitem', { name: /^unpin tab$/i }))
+    fireEvent.contextMenu(tabByName(panel, 'only'))
+    const closeItem2 = await screen.findByRole('menuitem', { name: /^close tab$/i })
+    expect(closeItem2).toBeDisabled()
+    expect(closeItem2.title).toBe('A workspace keeps at least one terminal')
+  })
+
+  it('the requestCloseTab guard holds even for a forced call on a pinned tab', async () => {
+    seedTabs(['one', 'two'])
+    render(<WorkspaceShell />)
+    const panel = await screen.findByTestId('panel-ws-1')
+    await pinViaMenu(panel, 'one')
+
+    // Force the disabled menu item — a future caller forgetting the guard
+    // must still not close a pinned tab.
+    fireEvent.contextMenu(tabByName(panel, 'one'))
+    const closeItem = await screen.findByRole('menuitem', { name: /^close tab$/i })
+    expect(closeItem).toBeDisabled()
+    fireEvent.click(closeItem)
+
+    expect(within(panel).getAllByRole('tab')).toHaveLength(2)
+    await waitFor(() => {
+      const payload = lastSavePayload('save_workspaces') as {
+        workspaces: Array<{ id: string; tabs?: unknown[] }>
+      }
+      expect(payload.workspaces.find((w) => w.id === 'ws-1')?.tabs).toHaveLength(2)
+    })
+  })
+
+  it('batch Close selected spares the pinned tab (the unpinned ones close)', async () => {
+    seedTabs(['one', 'two', 'three'])
+    render(<WorkspaceShell />)
+    const panel = await screen.findByTestId('panel-ws-1')
+    await pinViaMenu(panel, 'one')
+
+    // Multi-select two unpinned tabs (both modifier shapes — the platform
+    // decides which one counts).
+    const two = tabByName(panel, 'two')
+    const three = tabByName(panel, 'three')
+    fireEvent.click(two, { ctrlKey: true, metaKey: true })
+    fireEvent.click(three, { ctrlKey: true, metaKey: true })
+
+    fireEvent.contextMenu(three)
+    const closeSelected = await screen.findByRole('menuitem', { name: /^close selected$/i })
+    expect(closeSelected).toBeEnabled()
+    fireEvent.click(closeSelected)
+
+    await waitFor(() => expect(within(panel).getAllByRole('tab')).toHaveLength(1))
+    const survivor = within(panel).getAllByRole('tab')[0]
+    expect(survivor.querySelector('.tab-pin-slot')).not.toBeNull()
+    const payload = lastSavePayload('save_workspaces') as {
+      workspaces: Array<{ id: string; tabs?: Array<{ pinned?: boolean }> }>
+    }
+    const tabs = payload.workspaces.find((w) => w.id === 'ws-1')?.tabs ?? []
+    expect(tabs).toHaveLength(1)
+    expect(tabs[0].pinned).toBe(true)
+  })
+
+  it('an all-pinned selection renders both batch entries disabled with the hint', async () => {
+    seedTabs(['one', 'two'])
+    render(<WorkspaceShell />)
+    const panel = await screen.findByTestId('panel-ws-1')
+    await pinViaMenu(panel, 'one')
+    await pinViaMenu(panel, 'two')
+
+    const one = tabByName(panel, 'one')
+    const two = tabByName(panel, 'two')
+    fireEvent.click(one, { ctrlKey: true, metaKey: true })
+    fireEvent.click(two, { ctrlKey: true, metaKey: true })
+    fireEvent.contextMenu(two)
+
+    for (const label of [/^close selected$/i, /^sleep selected$/i]) {
+      const entry = await screen.findByRole('menuitem', { name: label })
+      expect(entry).toBeDisabled()
+      expect(entry.title).toBe('Unpin the tabs to close them')
+    }
+  })
+
+  it('the close confirmation names the skipped pinned count', async () => {
+    seedTabs(['one', 'two'])
+    surfacesReportHandles = true
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_workspaces')
+        return Promise.resolve({
+          workspaces: [
+            {
+              id: 'ws-1',
+              name: 'alpha',
+              tabs: [
+                { id: 't-1', name: 'one', layout: { kind: 'leaf', id: 'p-1' } },
+                { id: 't-2', name: 'two', layout: { kind: 'leaf', id: 'p-2' } },
+              ],
+            },
+          ],
+        })
+      if (cmd === 'pty_is_busy') return Promise.resolve(true)
+      return Promise.resolve(undefined)
+    })
+    render(<WorkspaceShell />)
+    const panel = await screen.findByTestId('panel-ws-1')
+    await pinViaMenu(panel, 'one')
+
+    const one = tabByName(panel, 'one')
+    const two = tabByName(panel, 'two')
+    // Both selected (a 1-tab selection is a single menu, not a batch).
+    fireEvent.click(one, { ctrlKey: true, metaKey: true })
+    fireEvent.click(two, { ctrlKey: true, metaKey: true })
+    fireEvent.contextMenu(two)
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^close selected$/i }))
+
+    const dialog = await screen.findByTestId('close-confirm-dialog')
+    expect(dialog.textContent).toContain('1 pinned tab was skipped — unpin to close.')
+    fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }))
+  })
+
+  it('closing a workspace with pinned tabs inside still closes them', async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'load_workspaces')
+        return Promise.resolve({
+          workspaces: [
+            {
+              id: 'ws-1',
+              name: 'alpha',
+              tabs: [{ id: 't-1', name: 'one', layout: { kind: 'leaf', id: 'p-1' } }],
+            },
+            { id: 'ws-2', name: 'beta' },
+          ],
+        })
+      return Promise.resolve(undefined)
+    })
+    render(<WorkspaceShell />)
+    await screen.findByTestId('panel-ws-1')
+    const panel2 = await screen.findByTestId('panel-ws-2')
+
+    await pinViaMenu(panel2, 'Tab 1')
+
+    fireEvent.contextMenu(screen.getByText('beta', { selector: '.workspace-name' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /delete workspace/i }))
+    const dialog = await screen.findByTestId('close-confirm-dialog')
+    expect(dialog.textContent).toContain('beta')
+    fireEvent.click(screen.getByRole('button', { name: /^delete$/i }))
+
+    expect(screen.queryByTestId('panel-ws-2')).not.toBeInTheDocument()
+    await waitFor(() => {
+      const payload = lastSavePayload('save_workspaces') as {
+        workspaces: unknown[]
+      }
+      expect(payload.workspaces).toHaveLength(1)
+    })
   })
 })

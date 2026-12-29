@@ -34,6 +34,7 @@ import {
   renameTab,
   setTabPinned,
   moveTabGroup,
+  sortTabsPinnedFirst,
   moveTabsToWorkspace,
   closeTabs,
   separateTab,
@@ -3011,5 +3012,252 @@ describe('panelJumpActions / applyJumpActions', () => {
     expect(folded).toEqual(manual)
     // A second jump on the landed state is a no-op.
     expect(panelJumpActions(folded, 'p-1')).toEqual([])
+  })
+})
+
+// --- Pinned-first tab ordering (#104, v2.3.0) ---------------------------------
+//
+// The render order is a STABLE pinned-first partition (the saved order is
+// never rewritten), and the reorder ops enforce the zones for EVERY caller
+// (the setTabPinned move-on-pin precedent): a pinned tab never lands in the
+// unpinned zone, an unpinned tab never lands before the pinned block, and a
+// MIXED batch lands as ONE contiguous block right after it, pinned-first
+// inside. The clamp lives in the pure ops, so the gateway's tabs.reorder
+// keeps the invariant too (pinned in gatewayOps.test.ts).
+describe('pinned-first tab ordering (#104)', () => {
+  /// Four tabs where the first two are PINNED: [t1*, t2*, t3, t4].
+  function fourTabState() {
+    let state = createWorkspace(emptyState, 'alpha', seq('ws-1', 'tab-1', 'p-1'))
+    state = addTab(state, 'ws-1', seq('tab-2', 'p-2'))
+    state = addTab(state, 'ws-1', seq('tab-3', 'p-3'))
+    state = addTab(state, 'ws-1', seq('tab-4', 'p-4'))
+    state = setTabPinned(state, 'ws-1', 'tab-1', true)
+    state = setTabPinned(state, 'ws-1', 'tab-2', true)
+    return state
+  }
+
+  const idsOf = (state: WorkspaceState): string[] =>
+    state.workspaces.find((w) => w.id === 'ws-1')!.tabs!.map((t) => t.id)
+
+  describe('sortTabsPinnedFirst', () => {
+    /// Arbitrary display fixture over a real state's tabs: [u1, p1, u2, p2].
+    function mixedFixture() {
+      const state = fourTabState()
+      const tabs = state.workspaces.find((w) => w.id === 'ws-1')!.tabs!
+      const [t1, t2, t3, t4] = tabs // t1/t2 pinned by the fixture
+      const input = [t3, t1, t4, t2]
+      return { state, input }
+    }
+
+    it('orders pinned first, user order preserved WITHIN each zone', () => {
+      const { input } = mixedFixture()
+      const out = sortTabsPinnedFirst(input)
+      expect(out.map((t) => t.id)).toEqual(['tab-1', 'tab-2', 'tab-3', 'tab-4'])
+    })
+
+    it('is stable for ANY permutation — the two zones keep their internal order', () => {
+      const state = fourTabState()
+      const tabs = state.workspaces.find((w) => w.id === 'ws-1')!.tabs!
+      const [t1, t2, t3, t4] = tabs
+      const permutations = [
+        [t3, t4, t1, t2],
+        [t2, t4, t3, t1],
+        [t4, t3, t2, t1],
+        [t1, t3, t2, t4],
+      ]
+      for (const input of permutations) {
+        const out = sortTabsPinnedFirst(input)
+        expect(out.filter((t) => t.pinned === true).map((t) => t.id)).toEqual(
+          input.filter((t) => t.pinned === true).map((t) => t.id),
+        )
+        expect(out.filter((t) => t.pinned !== true).map((t) => t.id)).toEqual(
+          input.filter((t) => t.pinned !== true).map((t) => t.id),
+        )
+      }
+    })
+
+    it('fixes a store whose pinned flags arrive out of order (import, hand edit)', () => {
+      const { input } = mixedFixture()
+      const out = sortTabsPinnedFirst(input)
+      expect(out.every((t, i) => (t.pinned === true) === i < 2)).toBe(true)
+    })
+
+    it('never mutates the input — the saved order is not rewritten', () => {
+      const { input } = mixedFixture()
+      const snapshot = input.map((t) => ({ ...t }))
+      const frozen = Object.freeze(input.slice()) as typeof input
+
+      const out = sortTabsPinnedFirst(frozen)
+
+      expect(out).not.toBe(frozen)
+      expect(input.map((t) => t.id)).toEqual(snapshot.map((t) => t.id))
+      expect(input).toEqual(snapshot)
+    })
+
+    it('is a plain partition when nothing (or everything) is pinned', () => {
+      const allUnpinned = fourTabState()
+      const tabs = allUnpinned.workspaces.find((w) => w.id === 'ws-1')!.tabs!
+      expect(sortTabsPinnedFirst(tabs).map((t) => t.id)).toEqual(tabs.map((t) => t.id))
+      const allPinned = tabs.map((t) => ({ ...t, pinned: true as const }))
+      expect(sortTabsPinnedFirst(allPinned).map((t) => t.id)).toEqual(tabs.map((t) => t.id))
+    })
+  })
+
+  describe('moveTab zone clamps', () => {
+    it('a pinned tab dragged onto an unpinned position clamps to the pinned block end', () => {
+      const state = fourTabState()
+      const next = moveTab(state, 'ws-1', 'tab-1', 3)
+      expect(idsOf(next)).toEqual(['tab-2', 'tab-1', 'tab-3', 'tab-4'])
+      const tabs = next.workspaces.find((w) => w.id === 'ws-1')!.tabs!
+      expect(tabs.find((t) => t.id === 'tab-1')?.pinned).toBe(true)
+    })
+
+    it('clamps even for an out-of-range index (the pinned zone has no "end+1")', () => {
+      const state = fourTabState()
+      expect(idsOf(moveTab(state, 'ws-1', 'tab-1', 99))).toEqual([
+        'tab-2',
+        'tab-1',
+        'tab-3',
+        'tab-4',
+      ])
+    })
+
+    it('an unpinned tab dragged BEFORE the block lands right after it', () => {
+      const state = fourTabState()
+      expect(idsOf(moveTab(state, 'ws-1', 'tab-3', 0))).toEqual([
+        'tab-1',
+        'tab-2',
+        'tab-3',
+        'tab-4',
+      ])
+    })
+
+    it('an unpinned tab dragged INTO the block lands right after it', () => {
+      const state = fourTabState()
+      expect(idsOf(moveTab(state, 'ws-1', 'tab-4', 1))).toEqual([
+        'tab-1',
+        'tab-2',
+        'tab-4',
+        'tab-3',
+      ])
+      expect(idsOf(moveTab(state, 'ws-1', 'tab-3', -1))).toEqual([
+        'tab-1',
+        'tab-2',
+        'tab-3',
+        'tab-4',
+      ])
+    })
+
+    it('unpinned→unpinned moves behave exactly as before the clamp', () => {
+      const state = fourTabState()
+      // t3 from index 2 to the end — pure unpinned-zone traffic.
+      expect(idsOf(moveTab(state, 'ws-1', 'tab-3', 3))).toEqual([
+        'tab-1',
+        'tab-2',
+        'tab-4',
+        'tab-3',
+      ])
+    })
+
+    it('pinned→pinned reorder stays WITHIN the block', () => {
+      const state = fourTabState()
+      expect(idsOf(moveTab(state, 'ws-1', 'tab-2', 0))).toEqual([
+        'tab-2',
+        'tab-1',
+        'tab-3',
+        'tab-4',
+      ])
+    })
+
+    it('the moved tab keeps its identity and flag; the model agrees with the display sort', () => {
+      const state = fourTabState()
+      const before = state.workspaces.find((w) => w.id === 'ws-1')!.tabs!
+      const next = moveTab(state, 'ws-1', 'tab-1', 3)
+      const tabs = next.workspaces.find((w) => w.id === 'ws-1')!.tabs!
+      expect(tabs.find((t) => t.id === 'tab-1')).toEqual(
+        before.find((t) => t.id === 'tab-1'),
+      )
+      expect(next.activeTabId['ws-1']).toBe(state.activeTabId['ws-1'])
+      // The invariant every clamp leaves behind: the display sort is the
+      // identity on the model's order.
+      expect(sortTabsPinnedFirst(tabs).map((t) => t.id)).toEqual(tabs.map((t) => t.id))
+    })
+  })
+
+  describe('moveTabGroup zone clamps', () => {
+    /// Five tabs, the first two pinned: [t1*, t2*, t3, t4, t5].
+    function fiveTabState() {
+      let state = fourTabState()
+      state = addTab(state, 'ws-1', seq('tab-5', 'p-5'))
+      return state
+    }
+
+    it('a MIXED batch lands as ONE contiguous block right after the pinned block, pinned-first inside', () => {
+      const state = fiveTabState()
+      const next = moveTabGroup(state, 'ws-1', ['tab-4', 'tab-2'], 0)
+      expect(idsOf(next)).toEqual(['tab-1', 'tab-2', 'tab-4', 'tab-3', 'tab-5'])
+    })
+
+    it('a mixed batch may sit anywhere in the unpinned zone — never before the block', () => {
+      const state = fiveTabState()
+      // Index 4 into the POST-REMOVAL list [t1*, t4, t5] clamps to its end:
+      // the block follows the unpinned tabs, pinned-first inside.
+      const next = moveTabGroup(state, 'ws-1', ['tab-2', 'tab-3'], 4)
+      expect(idsOf(next)).toEqual(['tab-1', 'tab-4', 'tab-5', 'tab-2', 'tab-3'])
+      // But an index INSIDE the pinned block clamps to right after it.
+      const next2 = moveTabGroup(state, 'ws-1', ['tab-3', 'tab-2'], 1)
+      expect(idsOf(next2)).toEqual(['tab-1', 'tab-2', 'tab-3', 'tab-4', 'tab-5'])
+    })
+
+    it('an all-pinned batch stays within its block — never past its end', () => {
+      const state = fiveTabState()
+      // "Drag both to the end" clamps back to the block's position.
+      expect(idsOf(moveTabGroup(state, 'ws-1', ['tab-1', 'tab-2'], 4))).toEqual([
+        'tab-1',
+        'tab-2',
+        'tab-3',
+        'tab-4',
+        'tab-5',
+      ])
+      // Within the block the batch keeps its DISPLAY order (block position
+      // clamps to the zone; the pair reorder is moveTab's business).
+      expect(idsOf(moveTabGroup(state, 'ws-1', ['tab-2', 'tab-1'], 1))).toEqual([
+        'tab-1',
+        'tab-2',
+        'tab-3',
+        'tab-4',
+        'tab-5',
+      ])
+    })
+
+    it('an unpinned batch clamps to the unpinned zone — it cannot jump before the block', () => {
+      const state = fiveTabState()
+      expect(idsOf(moveTabGroup(state, 'ws-1', ['tab-3', 'tab-4'], 0))).toEqual([
+        'tab-1',
+        'tab-2',
+        'tab-3',
+        'tab-4',
+        'tab-5',
+      ])
+      expect(idsOf(moveTabGroup(state, 'ws-1', ['tab-4', 'tab-5'], 99))).toEqual([
+        'tab-1',
+        'tab-2',
+        'tab-3',
+        'tab-4',
+        'tab-5',
+      ])
+    })
+
+    it('the batch result satisfies the display invariant — sort is the identity on it', () => {
+      const state = fiveTabState()
+      const next = moveTabGroup(state, 'ws-1', ['tab-4', 'tab-2'], 0)
+      const tabs = next.workspaces.find((w) => w.id === 'ws-1')!.tabs!
+      expect(sortTabsPinnedFirst(tabs).map((t) => t.id)).toEqual(tabs.map((t) => t.id))
+    })
+  })
+
+  it('sortTabsPinnedFirst is exported and pure for plain tab arrays', () => {
+    // Import-level guard: the render call site uses exactly this helper.
+    expect(typeof sortTabsPinnedFirst).toBe('function')
   })
 })

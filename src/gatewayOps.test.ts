@@ -328,6 +328,35 @@ describe('gatewayOps: tabs (parity with the UI ops)', () => {
     expect(opened.state.activeId).toBe(wsId)
     expect(opened.state.activeTabId[wsId]).toBe(tabs[1].id)
   })
+
+  // #104 (v2.3.0): the pinned-zone clamp is a MODEL invariant — it lives in
+  // moveTab, so the live CLI's tabs.reorder keeps it too. An unpinned tab
+  // reordered to index 0 of a pinned-led bar lands right AFTER the pinned
+  // block (parity with moveTab pins the exact clamp); a pinned tab cannot
+  // leave its block.
+  it('tabs.reorder respects the pinned-first zones (#104)', () => {
+    const s = seed()
+    const wsId = idOf(s, 'projekt')
+    const tabs = (s.workspaces.find((w) => w.id === wsId) as { tabs: { id: string }[] }).tabs
+    const pinned = setTabPinned(s, wsId, tabs[0].id, true)
+
+    // The unpinned second tab to index 0: parity with the clamped moveTab,
+    // and the zone invariant visibly holds — it lands at index 1, behind
+    // the pinned block, never ahead of it.
+    const out = ok(applyGatewayOp(pinned, 'tabs.reorder', { tab: tabs[1].id, index: 0 }, seq()))
+    expect(out.state).toEqual(moveTab(pinned, wsId, tabs[1].id, 0))
+    const after = (out.state.workspaces.find((w) => w.id === wsId) as { tabs: { id: string; pinned?: boolean }[] }).tabs
+    expect(after.map((t) => t.id)).toEqual([tabs[0].id, tabs[1].id])
+    expect(after[0].pinned).toBe(true)
+    expect(after[1].pinned).not.toBe(true)
+
+    // A pinned tab reordered onto an unpinned position clamps back into
+    // its block — same object a direct moveTab would produce.
+    const back = ok(applyGatewayOp(pinned, 'tabs.reorder', { tab: tabs[0].id, index: 1 }, seq()))
+    expect(back.state).toEqual(moveTab(pinned, wsId, tabs[0].id, 1))
+    const afterBack = (back.state.workspaces.find((w) => w.id === wsId) as { tabs: { id: string }[] }).tabs
+    expect(afterBack.map((t) => t.id)).toEqual([tabs[0].id, tabs[1].id])
+  })
 })
 
 describe('gatewayOps: panes (parity with the UI ops)', () => {
