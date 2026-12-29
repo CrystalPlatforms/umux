@@ -1256,23 +1256,27 @@ body.is-dragging * {
   position: relative;
 }
 
-/* The ☰ app menu (v2.3.0, #83): the Windows/Linux render surface of the
-   shared menu map. Same surface language as .create-dropdown (the house
-   dropdown: elevated panel, pop-enter/exit pair, left-anchored under its
-   button); long maps scroll with the house overlay scrollbar (the region
-   joined OVERLAY_REGION_SELECTOR — never a ::-webkit-scrollbar rule). */
+/* The ☰ app menu (v2.3.0, #83; PO rebuild round 1): the Windows/Linux
+   render surface of the shared menu map, in the Windows-menubar model —
+   the opened panel lists ONLY the categories, each opening a flyout to
+   the RIGHT with its items (bindings right-aligned, live checkmarks,
+   nested submenus one level further). The panel is position: FIXED at
+   coordinates measured off the button: the sidebar clips its contents
+   (overflow: hidden for the collapse animation), so an absolute dropdown
+   inside it was cut at the sidebar's edge — the tab-shell-dropdown
+   precedent, same clip, same fix. Long flyouts scroll with the house
+   overlay scrollbar (both surfaces joined OVERLAY_REGION_SELECTOR —
+   never a ::-webkit-scrollbar rule). */
 .header-appmenu {
   position: relative;
+  display: flex;
+  align-items: center;
 }
 
 .app-menu-dropdown {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
+  position: fixed;
   z-index: 1050;
-  min-width: 240px;
-  max-height: calc(100vh - 96px);
-  overflow-y: auto;
+  min-width: 168px;
   padding: 5px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
@@ -1291,17 +1295,53 @@ body.is-dragging * {
   animation: pop-exit 0.15s ease-in forwards;
 }
 
-.app-menu-section {
+/* A category row of the main panel: label left, chevron right. */
+.app-menu-cat {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 9px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  transition: background 0.1s ease, transform 0.2s var(--press-ease);
 }
 
-.app-menu-section-label {
-  font-size: var(--text-xs);
+.app-menu-cat:hover,
+.app-menu-cat.is-open {
+  background: var(--bg-sidebar-hover);
+}
+
+.app-menu-cat:active {
+  background: var(--bg-sidebar-active);
+  transform: scale(var(--press-scale));
+}
+
+.app-menu-cat__label {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-menu-cat__chevron {
+  display: inline-flex;
+  align-items: center;
   color: var(--text-faint);
-  padding: 5px 8px 3px;
 }
 
+.app-menu-cat__chevron svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* A row inside a category flyout: icon + label + right-aligned binding. */
 .app-menu-item {
   display: flex;
   align-items: center;
@@ -1316,7 +1356,7 @@ body.is-dragging * {
   cursor: pointer;
   font-family: var(--font-ui);
   font-size: var(--text-sm);
-  /* Standing rule #84 of motion: menu items press like every control. */
+  /* Standing rule: menu items press like every control. */
   transition: background 0.1s ease, transform 0.2s var(--press-ease);
 }
 
@@ -1380,12 +1420,16 @@ body.is-dragging * {
   height: 12px;
 }
 
-/* The nested flyout (the shell picker, the Agents View placement): slides
-   out beside the open panel, anchored at the trigger row's height. */
+/* The flyouts: a category's items slide out to the RIGHT of the panel at
+   the category row's height (the menubar model); a nested submenu slides
+   one level further. Absolute INSIDE the fixed panel — the panel is their
+   containing block, so nothing escapes to be clipped. */
 .app-menu-flyout {
   position: absolute;
   left: calc(100% - 4px);
-  min-width: 200px;
+  min-width: 230px;
+  max-height: calc(100vh - 120px);
+  overflow-y: auto;
   padding: 5px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
@@ -2332,6 +2376,7 @@ body.is-dragging * {
     animation: none;
   }
 
+  .app-menu-cat,
   .app-menu-item {
     transition: none;
   }

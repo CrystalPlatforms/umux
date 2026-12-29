@@ -30,10 +30,10 @@
 /// once: the Settings card AND every dialog (close confirmations, the custom
 /// shell dialog, ...). `.command-palette-list` joins in v2.2.0: the palette
 /// scrolls with the same thin overlay bar as every other region — never the
-/// native scrollbar. `.app-menu-dropdown` joins in v2.3.0: the ☰ menu's
-/// map can outgrow the viewport on small windows.
+/// native scrollbar. `.app-menu-flyout` joins in v2.3.0: the ☰ menu's
+/// category flyouts can outgrow the viewport on small windows.
 export const OVERLAY_REGION_SELECTOR =
-  '.workspace-list, .tab-bar, .modal-card, .import-wizard__preview, .command-palette-list, .app-menu-dropdown'
+  '.workspace-list, .tab-bar, .modal-card, .import-wizard__preview, .command-palette-list, .app-menu-flyout'
 
 /// How long the thumb stays visible after the LAST scroll event before it
 /// fades out. Continuous scrolling re-arms the timer, so the bar never

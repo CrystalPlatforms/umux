@@ -2758,6 +2758,11 @@ export function WorkspaceShell() {
   const [appMenuOpen, setAppMenuOpen] = useState(false)
   const appMenuPop = usePopPresence(appMenuOpen)
   const appMenuAnchorRef = useRef<HTMLDivElement | null>(null)
+  // The dropdown is position: FIXED (the sidebar clips its contents —
+  // overflow: hidden for the collapse animation), so the coordinates are
+  // measured off the button at open time (the tab-shell-dropdown
+  // precedent).
+  const [appMenuPos, setAppMenuPos] = useState<{ top: number; left: number } | null>(null)
   const appMenuSections = useMemo(
     () => menuSectionsFor(menusPlatform, appMenuSources, effectiveBindings(settings.shortcuts)),
     [menusPlatform, appMenuSources, settings.shortcuts],
@@ -4554,38 +4559,46 @@ export function WorkspaceShell() {
               if (isMenuPress(e)) openMenu(e, true)
             }}
           >
+            {/* The ☰ app menu (v2.3.0 plan F4, #83; PO rebuild round 1):
+                Windows/Linux only — on macOS the native bar replaces it
+                (the platform gate above), so the button is absent there.
+                It sits BEFORE the umux wordmark, in the app's first row;
+                the dropdown lists only the categories, each opening its
+                flyout to the right. */}
+            {menusPlatform === 'other' && (
+              <div className="header-appmenu" ref={appMenuAnchorRef}>
+                <button
+                  className="icon-btn"
+                  data-testid="app-menu-button"
+                  aria-label="Application menu"
+                  title="Application menu"
+                  aria-haspopup="menu"
+                  aria-expanded={appMenuOpen}
+                  onClick={() => {
+                    const r = appMenuAnchorRef.current?.getBoundingClientRect()
+                    if (r != null) setAppMenuPos({ top: r.bottom + 4, left: r.left })
+                    setAppMenuOpen((o) => !o)
+                  }}
+                >
+                  <IconMenu2 />
+                </button>
+                {appMenuPop.mounted && appMenuPos != null && (
+                  <AppMenuDropdown
+                    closing={appMenuPop.closing}
+                    pos={appMenuPos}
+                    sections={appMenuSections}
+                    checkedOf={appMenuCheckedOf}
+                    onExecute={dispatchAppAction}
+                    onClose={() => setAppMenuOpen(false)}
+                    anchorRef={appMenuAnchorRef}
+                  />
+                )}
+              </div>
+            )}
             <div className="wordmark">
               <span>umux</span>
             </div>
             <div className="header-actions">
-              {/* The ☰ app menu (v2.3.0 plan F4, #83): Windows/Linux only —
-                  on macOS the native bar replaces it (the platform gate
-                  above), so the button is absent there. */}
-              {menusPlatform === 'other' && (
-                <div className="header-appmenu" ref={appMenuAnchorRef}>
-                  <button
-                    className="icon-btn"
-                    data-testid="app-menu-button"
-                    aria-label="Application menu"
-                    title="Application menu"
-                    aria-haspopup="menu"
-                    aria-expanded={appMenuOpen}
-                    onClick={() => setAppMenuOpen((o) => !o)}
-                  >
-                    <IconMenu2 />
-                  </button>
-                  {appMenuPop.mounted && (
-                    <AppMenuDropdown
-                      closing={appMenuPop.closing}
-                      sections={appMenuSections}
-                      checkedOf={appMenuCheckedOf}
-                      onExecute={dispatchAppAction}
-                      onClose={() => setAppMenuOpen(false)}
-                      anchorRef={appMenuAnchorRef}
-                    />
-                  )}
-                </div>
-              )}
               <NotificationMuteButton muted={muted} onToggle={toggleMute} />
               <button
                 className="icon-btn"

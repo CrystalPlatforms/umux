@@ -6760,14 +6760,34 @@ describe('the ☰ app menu dropdown (v2.3.0, #83)', () => {
     return await screen.findByTestId('app-menu')
   }
 
-  const labelsUnder = (menu: HTMLElement, sectionLabel: string): string[] => {
-    const section = Array.from(menu.querySelectorAll('.app-menu-section')).find(
-      (el) => el.querySelector('.app-menu-section-label')?.textContent === sectionLabel,
+  // The PO rebuild round 1: the main panel holds ONLY category rows; the
+  // items live in the flyout that opens to the right of the clicked one.
+  const categoryRow = (menu: HTMLElement, sectionLabel: string): HTMLElement => {
+    const cat = Array.from(menu.querySelectorAll('.app-menu-cat')).find(
+      (el) => el.querySelector('.app-menu-cat__label')?.textContent === sectionLabel,
     )
-    if (section == null) throw new Error(`no section ${sectionLabel}`)
-    return Array.from(section.querySelectorAll('.app-menu-item__label')).map(
-      (el) => el.textContent ?? '',
+    if (cat == null) throw new Error(`no category ${sectionLabel}`)
+    return cat as HTMLElement
+  }
+  const openCategory = async (
+    menu: HTMLElement,
+    sectionLabel: string,
+  ): Promise<HTMLElement> => {
+    const cat = categoryRow(menu, sectionLabel)
+    // A click on an ALREADY-open category toggles it closed — only click
+    // when its flyout is not the one showing.
+    const isOpen = cat.getAttribute('aria-expanded') === 'true'
+    if (!isOpen) fireEvent.click(cat)
+    const flyout = document.querySelector('.app-menu-flyout') as HTMLElement | null
+    if (flyout == null) throw new Error(`no flyout for ${sectionLabel}`)
+    return flyout
+  }
+  const rowIn = (flyout: HTMLElement | null, label: string): HTMLElement => {
+    const row = Array.from(flyout?.querySelectorAll('.app-menu-item') ?? []).find(
+      (el) => el.querySelector('.app-menu-item__label')?.textContent === label,
     )
+    if (row == null) throw new Error(`no row ${label}`)
+    return row as HTMLElement
   }
 
   it('renders the ☰ button on Windows/Linux and opens the shared map', async () => {
@@ -6775,10 +6795,13 @@ describe('the ☰ app menu dropdown (v2.3.0, #83)', () => {
     await screen.findByTestId('panel-ws-1')
 
     const menu = await openAppMenu()
-    const headers = Array.from(menu.querySelectorAll('.app-menu-section-label')).map(
+    // ONLY categories in the main panel (the menubar model)…
+    const cats = Array.from(menu.querySelectorAll('.app-menu-cat__label')).map(
       (el) => el.textContent,
     )
-    expect(headers).toEqual(['File', 'Edit', 'View', 'Help'])
+    expect(cats).toEqual(['File', 'Edit', 'View', 'Help'])
+    // …and no item rows before a category is clicked.
+    expect(menu.querySelectorAll('.app-menu-item')).toHaveLength(0)
   })
 
   it('the button is ABSENT on a macOS UA — the native bar replaces it', async () => {
@@ -6823,12 +6846,21 @@ describe('the ☰ app menu dropdown (v2.3.0, #83)', () => {
       const want = section.items
         .filter((i) => i.kind === 'action' || i.kind === 'menu-action' || i.kind === 'submenu')
         .map((i) => ('label' in i ? i.label : ''))
-      expect(labelsUnder(menu, section.label)).toEqual(want)
+      const flyout = await openCategory(menu, section.label)
+      const got = Array.from(flyout.querySelectorAll('.app-menu-item__label')).map(
+        (el) => el.textContent ?? '',
+      )
+      expect(got).toEqual(want)
     }
     // The #84 rendered half: the 22 registered actions are the map's width,
     // and the menu carries each section's full resolution.
     expect(ALL_ACTION_IDS).toHaveLength(22)
-    expect(labelsUnder(menu, 'Help')).toEqual(['Website', 'GitHub repository', 'Changelog'])
+    const help = await openCategory(menu, 'Help')
+    expect(
+      Array.from(help.querySelectorAll('.app-menu-item__label')).map(
+        (el) => el.textContent ?? '',
+      ),
+    ).toEqual(['Website', 'GitHub repository', 'Changelog'])
   })
 
   it('a rebindable entry dispatches through dispatchShortcut and closes the menu', async () => {
@@ -6836,11 +6868,7 @@ describe('the ☰ app menu dropdown (v2.3.0, #83)', () => {
     await screen.findByTestId('panel-ws-1')
     const menu = await openAppMenu()
 
-    fireEvent.click(
-      Array.from(menu.querySelectorAll('.app-menu-item')).find(
-        (el) => el.querySelector('.app-menu-item__label')?.textContent === 'New workspace',
-      ) as HTMLElement,
-    )
+    fireEvent.click(rowIn(await openCategory(menu, 'File'), 'New workspace'))
 
     // The keyboard path's semantics: a workspace is created and persisted.
     await waitFor(() => {
@@ -6858,11 +6886,7 @@ describe('the ☰ app menu dropdown (v2.3.0, #83)', () => {
     await screen.findByTestId('panel-ws-1')
     const menu = await openAppMenu()
 
-    fireEvent.click(
-      Array.from(menu.querySelectorAll('.app-menu-item')).find(
-        (el) => el.querySelector('.app-menu-item__label')?.textContent === 'Open settings',
-      ) as HTMLElement,
-    )
+    fireEvent.click(rowIn(await openCategory(menu, 'View'), 'Open settings'))
     expect(await screen.findByTestId('settings-dialog')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByTestId('app-menu')).toBeNull())
   })
@@ -6872,11 +6896,7 @@ describe('the ☰ app menu dropdown (v2.3.0, #83)', () => {
     await screen.findByTestId('panel-ws-1')
     const menu = await openAppMenu()
 
-    fireEvent.click(
-      Array.from(menu.querySelectorAll('.app-menu-item')).find(
-        (el) => el.querySelector('.app-menu-item__label')?.textContent === 'Shortcut editor',
-      ) as HTMLElement,
-    )
+    fireEvent.click(rowIn(await openCategory(menu, 'View'), 'Shortcut editor'))
     expect(await screen.findByTestId('settings-dialog')).toBeInTheDocument()
     // The dialog opens AT the editor, not on the main page.
     expect(screen.getByTestId('shortcuts-section')).toBeInTheDocument()
@@ -6887,11 +6907,7 @@ describe('the ☰ app menu dropdown (v2.3.0, #83)', () => {
     await screen.findByTestId('panel-ws-1')
     const menu = await openAppMenu()
 
-    fireEvent.click(
-      Array.from(menu.querySelectorAll('.app-menu-item')).find(
-        (el) => el.querySelector('.app-menu-item__label')?.textContent === 'Customize view labels',
-      ) as HTMLElement,
-    )
+    fireEvent.click(rowIn(await openCategory(menu, 'View'), 'Customize view labels'))
     expect(await screen.findByTestId('settings-dialog')).toBeInTheDocument()
     // Main view — NOT the shortcuts editor, and no in-place rename (the
     // switcher tabs are not rendered under 'off').
@@ -6910,11 +6926,7 @@ describe('the ☰ app menu dropdown (v2.3.0, #83)', () => {
     await screen.findByTestId('panel-ws-1')
     const menu = await openAppMenu()
 
-    fireEvent.click(
-      Array.from(menu.querySelectorAll('.app-menu-item')).find(
-        (el) => el.querySelector('.app-menu-item__label')?.textContent === 'Customize view labels',
-      ) as HTMLElement,
-    )
+    fireEvent.click(rowIn(await openCategory(menu, 'View'), 'Customize view labels'))
     // No dialog — the switcher tab's own rename field goes inline.
     await waitFor(() => expect(screen.queryByTestId('app-menu')).toBeNull())
     expect(screen.queryByTestId('settings-dialog')).toBeNull()
@@ -6942,11 +6954,7 @@ describe('the ☰ app menu dropdown (v2.3.0, #83)', () => {
     await screen.findByTestId('panel-ws-1')
     const menu = await openAppMenu()
 
-    fireEvent.click(
-      Array.from(menu.querySelectorAll('.app-menu-item')).find(
-        (el) => el.querySelector('.app-menu-item__label')?.textContent === 'Customize view labels',
-      ) as HTMLElement,
-    )
+    fireEvent.click(rowIn(await openCategory(menu, 'View'), 'Customize view labels'))
     expect(await screen.findByLabelText('Rename Local section')).toBeInTheDocument()
     expect(screen.queryByTestId('settings-dialog')).toBeNull()
   })
@@ -6954,15 +6962,16 @@ describe('the ☰ app menu dropdown (v2.3.0, #83)', () => {
   it('a toggle applies through applySettingByKey and the next open carries the flipped check', async () => {
     render(<WorkspaceShell />)
     await screen.findByTestId('panel-ws-1')
-    const row = (menu: HTMLElement) =>
-      Array.from(menu.querySelectorAll('.app-menu-item')).find(
+    const branchRow = (flyout: HTMLElement | null) =>
+      Array.from(flyout?.querySelectorAll('.app-menu-item') ?? []).find(
         (el) => el.querySelector('.app-menu-item__label')?.textContent === 'Show git branches on tabs',
       ) as HTMLElement
 
     // showTabBranch defaults ON — the check is present.
     let menu = await openAppMenu()
-    expect(row(menu).querySelector('.app-menu-item__check svg')).not.toBeNull()
-    fireEvent.click(row(menu))
+    const flyout = await openCategory(menu, 'View')
+    expect(branchRow(flyout).querySelector('.app-menu-item__check svg')).not.toBeNull()
+    fireEvent.click(branchRow(flyout))
 
     // The ONE mapping persisted the flip.
     await waitFor(() => {
@@ -6975,7 +6984,9 @@ describe('the ☰ app menu dropdown (v2.3.0, #83)', () => {
 
     // The check reads live settings — the next open shows it gone.
     menu = await openAppMenu()
-    expect(row(menu).querySelector('.app-menu-item__check svg')).toBeNull()
+    expect(
+      branchRow(await openCategory(menu, 'View')).querySelector('.app-menu-item__check svg'),
+    ).toBeNull()
   })
 
   it('the placement submenu applies its value through the settings mapping', async () => {
@@ -6983,13 +6994,9 @@ describe('the ☰ app menu dropdown (v2.3.0, #83)', () => {
     await screen.findByTestId('panel-ws-1')
     const menu = await openAppMenu()
 
-    fireEvent.click(
-      Array.from(menu.querySelectorAll('.app-menu-item')).find(
-        (el) => el.querySelector('.app-menu-item__label')?.textContent === 'Agents View placement',
-      ) as HTMLElement,
-    )
+    fireEvent.click(rowIn(await openCategory(menu, 'View'), 'Agents View placement'))
     const entries = Array.from(
-      document.querySelectorAll('.app-menu-flyout .app-menu-item'),
+      document.querySelectorAll('.app-menu-flyout.is-nested .app-menu-item'),
     ) as HTMLElement[]
     expect(entries).toHaveLength(3)
     fireEvent.click(entries[1]) // docked — the map's order off/docked/separate
@@ -7008,11 +7015,7 @@ describe('the ☰ app menu dropdown (v2.3.0, #83)', () => {
 
     const clickRow = async (label: string) => {
       const menu = await openAppMenu()
-      fireEvent.click(
-        Array.from(menu.querySelectorAll('.app-menu-item')).find(
-          (el) => el.querySelector('.app-menu-item__label')?.textContent === label,
-        ) as HTMLElement,
-      )
+      fireEvent.click(rowIn(await openCategory(menu, 'Help'), label))
       await waitFor(() => expect(screen.queryByTestId('app-menu')).toBeNull())
     }
 
@@ -7036,9 +7039,7 @@ describe('the ☰ app menu dropdown (v2.3.0, #83)', () => {
     await screen.findByTestId('panel-ws-1')
     const menu = await openAppMenu()
 
-    const row = Array.from(menu.querySelectorAll('.app-menu-item')).find(
-      (el) => el.querySelector('.app-menu-item__label')?.textContent === 'New workspace',
-    ) as HTMLElement
+    const row = rowIn(await openCategory(menu, 'File'), 'New workspace')
     expect(row.querySelector('.app-menu-item__binding')?.textContent).toBe('Ctrl+Shift+D')
   })
 
@@ -7052,11 +7053,7 @@ describe('the ☰ app menu dropdown (v2.3.0, #83)', () => {
 
     const clickRow = async (label: string) => {
       const menu = await openAppMenu()
-      fireEvent.click(
-        Array.from(menu.querySelectorAll('.app-menu-item')).find(
-          (el) => el.querySelector('.app-menu-item__label')?.textContent === label,
-        ) as HTMLElement,
-      )
+      fireEvent.click(rowIn(await openCategory(menu, 'Edit'), label))
       await waitFor(() => expect(screen.queryByTestId('app-menu')).toBeNull())
     }
 
@@ -7089,19 +7086,15 @@ describe('the ☰ app menu dropdown (v2.3.0, #83)', () => {
     await screen.findByTestId('panel-ws-1')
     const menu = await openAppMenu()
 
-    fireEvent.click(
-      Array.from(menu.querySelectorAll('.app-menu-item')).find(
-        (el) => el.querySelector('.app-menu-item__label')?.textContent === 'New tab in shell',
-      ) as HTMLElement,
-    )
+    fireEvent.click(rowIn(await openCategory(menu, 'File'), 'New tab in shell'))
     const flyLabels = Array.from(
-      document.querySelectorAll('.app-menu-flyout .app-menu-item__label'),
+      document.querySelectorAll('.app-menu-flyout.is-nested .app-menu-item__label'),
     ).map((el) => el.textContent)
     expect(flyLabels).toEqual(['Bash', 'Zsh'])
 
     fireEvent.click(
       Array.from(
-        document.querySelectorAll('.app-menu-flyout .app-menu-item'),
+        document.querySelectorAll('.app-menu-flyout.is-nested .app-menu-item'),
       ).find((el) => el.querySelector('.app-menu-item__label')?.textContent === 'Zsh') as HTMLElement,
     )
 
