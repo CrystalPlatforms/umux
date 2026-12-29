@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "2.1.0"
+version = "2.1.1"
 description = "umux — terminal workspace manager"
 authors = ["CrystalPlatforms"]
 license = "GPL-3.0-or-later"
