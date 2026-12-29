@@ -102,7 +102,9 @@ import {
 } from './dragInsertion'
 import { boxes, leafIds, type LayoutNode, type Orientation, type Container } from './PaneLayout'
 import { matchShortcut, activeTagOf } from './shortcuts'
-import { effectiveBindings, type MenuActionId } from './actionRegistry'
+import { effectiveBindings, MENU_ACTIONS, type ActionId, type MenuActionId } from './actionRegistry'
+import { initAppMenuBar } from './appMenuBar'
+import type { MenuPlatform } from './appMenus'
 import { CommandPaletteDialog } from './CommandPaletteDialog'
 import {
   toggleInSelection,
@@ -2681,10 +2683,56 @@ export function WorkspaceShell() {
     }
   }
   // Ref mirror for mount-time listeners (the native menu bar registers its
-  // click handlers ONCE at startup — the F3 builder reads through this at
-  // click time, the same discipline as jumpToPanelRef/stateRef above).
+  // click handlers ONCE at startup — both dispatchers read through refs at
+  // click time, the same discipline as jumpToPanelRef/stateRef above, so a
+  // click never lands on a stale closure).
   const dispatchMenuActionRef = useRef(dispatchMenuAction)
   dispatchMenuActionRef.current = dispatchMenuAction
+  const dispatchShortcutRef = useRef(dispatchShortcut)
+  dispatchShortcutRef.current = dispatchShortcut
+
+  // The platform gate (v2.3.0 plan F2/F3, decision 2): ONE UA read decides
+  // which surface renders the menu map — macOS builds the native bar here
+  // and renders no ☰ button; Windows/Linux get the ☰ dropdown (F4) and no
+  // native bar. Runtime constant (the Livebar precedent on platform.ts).
+  const menusPlatform: MenuPlatform = useMemo(
+    () => (isMacOS(navigator.userAgent) ? 'mac' : 'other'),
+    [],
+  )
+
+  // The macOS native menu bar (plan F3, story #82): built from the SAME
+  // map the ☰ renders, through the JS Menu API (no Rust surface; the
+  // core:menu:default permission rides core:default — verified). REBUILT
+  // when a shortcut rebind lands, the default shell changes, or the shell
+  // detector resolves its list — every rebuild re-reads the live settings,
+  // so the native labels follow Settings without a restart. Windows/Linux
+  // never call the builder (the UA no-op inside initAppMenuBar is the
+  // second gate). The 11 rebindable ids dispatch through the keyboard's
+  // dispatchShortcut, the menu-only ones through dispatchMenuAction — one
+  // execution story, no menu-local handlers.
+  useEffect(() => {
+    if (menusPlatform !== 'mac') return
+    void initAppMenuBar({
+      sources: {
+        shells: tabShellOptions(detectedShells, settings.defaultShell).filter(
+          (o): o is { label: string; value: string } => o.value != null,
+        ),
+        links: {
+          website: WHATS_NEW_LINKS.website,
+          repo: WHATS_NEW_LINKS.github,
+          changelog: WHATS_NEW_LINKS.changelog,
+        },
+      },
+      bindings: effectiveBindings(settings.shortcuts),
+      onAction: (id, value) => {
+        const menuOnly = (MENU_ACTIONS as ReadonlyArray<{ id: string }>).some(
+          (def) => def.id === id,
+        )
+        if (menuOnly) dispatchMenuActionRef.current(id as MenuActionId, value)
+        else dispatchShortcutRef.current(id as ActionId)
+      },
+    }).catch((e: unknown) => console.error('menu bar init failed:', e))
+  }, [menusPlatform, settings.shortcuts, settings.defaultShell, detectedShells])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
