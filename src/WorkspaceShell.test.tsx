@@ -2475,7 +2475,7 @@ describe('terminal tabs, pin, and rename menu (#37 rework)', () => {
       const tabsNow = within(panel).getAllByRole('tab')
       expect(tabsNow[0]).toBe(tab2)
     })
-    expect(within(panel).getAllByRole('tab')[0].querySelector('.tab-pin')).not.toBeNull()
+    expect(within(panel).getAllByRole('tab')[0].querySelector('.tab-pin-slot')).not.toBeNull()
     await waitFor(() => {
       const calls = invokeMock.mock.calls.filter(
         (c) => c[0] === 'save_workspaces',
@@ -4565,7 +4565,7 @@ describe('tab + group colors (#70)', () => {
     expect(tabDot('t-3')).toBeNull()
     const pin = screen
       .getByTestId('tab-ws-1-t-3')
-      .querySelector('.tab-pin') as HTMLElement
+      .querySelector('.tab-pin-slot') as HTMLElement
     expect(pin).not.toBeNull()
     expect(pin.style.color).toBe('rgb(234, 179, 8)')
 

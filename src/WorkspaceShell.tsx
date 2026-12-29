@@ -3437,20 +3437,25 @@ export function WorkspaceShell() {
   /// Sleep the selected TABS (the batch tab menu): suspend every selected
   /// tab's panels, then the SAME closeTabs the Close selected entry runs —
   /// per-tab guards intact ("a workspace keeps at least one tab"), selection
-  /// cleared like the batch close clears it.
+  /// cleared like the batch close clears it. Pinned tabs are SKIPPED
+  /// (#103, v2.3.0): Sleep IS Close (v2.1.0), so a batch that may not close
+  /// a pinned tab may not sleep it either.
   const sleepTabsFromMenu = (workspaceId: string, tabIds: string[]) => {
     setMenu(null)
     const ws = stateRef.current.workspaces.find((w) => w.id === workspaceId)
     if (ws == null) return
     const live = tabIds.filter((tid) => ws.tabs?.some((t) => t.id === tid))
-    if (live.length === 0) return
+    const closable = live.filter(
+      (tid) => ws.tabs?.find((t) => t.id === tid)?.pinned !== true,
+    )
+    if (closable.length === 0) return
     suspendPanels(
-      live.flatMap((tid) => {
+      closable.flatMap((tid) => {
         const tab = ws.tabs?.find((t) => t.id === tid)
         return tab == null ? [] : leafIds(tab.layout)
       }),
     )
-    persist(closeTabs(stateRef.current, workspaceId, live))
+    persist(closeTabs(stateRef.current, workspaceId, closable))
     setTabSelection(null)
     void snapshotAndPersist()
   }
@@ -3491,8 +3496,15 @@ export function WorkspaceShell() {
     // selected workspace's live processes.
     | { kind: 'batch-close'; workspaceIds: string[]; busyCount: number }
     // Batch close of the selected TABS (#106): one confirmation across
-    // every selected tab's live processes.
-    | { kind: 'batch-tab-close'; workspaceId: string; tabIds: string[]; busyCount: number }
+    // every selected tab's live processes. `skippedPinned` (#103, v2.3.0):
+    // how many pinned tabs the batch spared, named in the dialog when > 0.
+    | {
+        kind: 'batch-tab-close'
+        workspaceId: string
+        tabIds: string[]
+        busyCount: number
+        skippedPinned?: number
+      }
     | null
   const [pendingClose, setPendingClose] = useState<PendingClose>(null)
   // The shared confirm dialogs play their exit animations through the
@@ -3568,10 +3580,16 @@ export function WorkspaceShell() {
   /// the tab's panels have live processes, when any of them does — the same
   /// rule the workspace close uses (#28), one level down. With no local
   /// panels to check nothing can be busy, so the close is synchronous.
+  /// The pinned guard (#103, v2.3.0): a pinned tab is UNCLOSABLE from every
+  /// UI path — the invariant holds here even if a future caller forgets to
+  /// disable its entry. Deliberately NOT in the pure closeTab: the ops are
+  /// shared with the live CLI/socket (gatewayOps), and the PRD's rule is an
+  /// against-accident UI rule — the CLI may still script a deliberate close.
   const requestCloseTab = (workspaceId: string, tabId: string, label: string) => {
     const ws = stateRef.current.workspaces.find((w) => w.id === workspaceId)
     const tab = ws?.tabs?.find((t) => t.id === tabId)
     if (ws == null || tab == null) return
+    if (tab.pinned === true) return
     const locals = leafIds(tab.layout)
       .map((pid) => ptyIdsRef.current.get(pid))
       .filter((e): e is PtyEntry => e != null && e.kind === 'local')
@@ -3600,19 +3618,25 @@ export function WorkspaceShell() {
   /// one confirmation naming the total — the same rule the single-tab close
   /// uses, scaled to the selection. The close applies through closeTabs, so
   /// every member keeps the single-tab guards (a workspace keeps at least
-  /// one terminal).
+  /// one terminal). Pinned tabs are SKIPPED (#103, v2.3.0 — the batch must
+  /// not close what a solo close cannot): the skipped count rides the
+  /// confirmation so the dialog can name them.
   const requestBatchCloseTabs = (workspaceId: string, tabIds: string[]) => {
     const ws = stateRef.current.workspaces.find((w) => w.id === workspaceId)
     if (ws?.tabs == null) return
     const live = tabIds.filter((tid) => ws.tabs?.some((t) => t.id === tid))
-    if (live.length === 0) return
+    const closable = live.filter(
+      (tid) => ws.tabs?.find((t) => t.id === tid)?.pinned !== true,
+    )
+    const skippedPinned = live.length - closable.length
+    if (closable.length === 0) return
     const locals = ws.tabs
-      .filter((t) => live.includes(t.id))
+      .filter((t) => closable.includes(t.id))
       .flatMap((t) => leafIds(t.layout))
       .map((pid) => ptyIdsRef.current.get(pid))
       .filter((e): e is PtyEntry => e != null && e.kind === 'local')
     if (locals.length === 0) {
-      persist(closeTabs(stateRef.current, workspaceId, live))
+      persist(closeTabs(stateRef.current, workspaceId, closable))
       setTabSelection(null)
       void snapshotAndPersist()
       return
@@ -3624,12 +3648,18 @@ export function WorkspaceShell() {
     ).then((results) => {
       const busyCount = results.filter(Boolean).length
       if (busyCount === 0) {
-        persist(closeTabs(stateRef.current, workspaceId, live))
+        persist(closeTabs(stateRef.current, workspaceId, closable))
         setTabSelection(null)
         void snapshotAndPersist()
         return
       }
-      setPendingClose({ kind: 'batch-tab-close', workspaceId, tabIds: live, busyCount })
+      setPendingClose({
+        kind: 'batch-tab-close',
+        workspaceId,
+        tabIds: closable,
+        busyCount,
+        ...(skippedPinned > 0 ? { skippedPinned } : {}),
+      })
     })
   }
 
@@ -5454,18 +5484,9 @@ export function WorkspaceShell() {
                           }
                         }}
                       >
-                        {/* Pinned tab (#37) — and on a colored one (#70 HITL
-                            round) the pin IS the color marker: tinted, with
-                            NO square beside it. The square only shows on an
-                            UNPINNED colored tab. */}
-                        {tab.pinned === true && (
-                          <IconPinned
-                            className="tab-pin"
-                            style={
-                              tab.color != null ? { color: tab.color } : undefined
-                            }
-                          />
-                        )}
+                        {/* Colored tab square dot (#70 HITL round): only on
+                            an UNPINNED tab — the pinned rebuild (v2.3.0)
+                            moved the color marker onto the trailing pin. */}
                         {tab.color != null && tab.pinned !== true && (
                           <span
                             className="tab-color-dot"
@@ -5533,22 +5554,44 @@ export function WorkspaceShell() {
                             })}
                           </>
                         )}
-                        <button
-                          className="tab-close"
-                          aria-label={`Close ${label}`}
-                          title={
-                            only
-                              ? 'A workspace keeps at least one terminal'
-                              : 'Close tab'
-                          }
-                          disabled={only}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            requestCloseTab(ws.id, tab.id, tabMenuLabel(ws, tab.id, i))
-                          }}
-                        >
-                          <IconX />
-                        </button>
+                        {/* Pinned tab (#102/#103, v2.3.0): the pin indicator
+                            REPLACES the close X outright (the PO: "the X
+                            shouldn't exist") — a NON-INTERACTIVE span, not a
+                            disabled button, no click handler (unpin lives in
+                            the context menu). One pin per tab: the old
+                            leading glyph is gone, and on a colored tab the
+                            indicator IS the color marker (tinted inline; the
+                            square dot renders only on unpinned colored tabs
+                            above). */}
+                        {tab.pinned === true ? (
+                          <span
+                            className="tab-pin-slot"
+                            aria-hidden="true"
+                            title="Pinned — unpin from the context menu"
+                            style={
+                              tab.color != null ? { color: tab.color } : undefined
+                            }
+                          >
+                            <IconPinned />
+                          </span>
+                        ) : (
+                          <button
+                            className="tab-close"
+                            aria-label={`Close ${label}`}
+                            title={
+                              only
+                                ? 'A workspace keeps at least one terminal'
+                                : 'Close tab'
+                            }
+                            disabled={only}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              requestCloseTab(ws.id, tab.id, tabMenuLabel(ws, tab.id, i))
+                            }}
+                          >
+                            <IconX />
+                          </button>
+                        )}
                       </div>
                     )
                   })}
@@ -5942,7 +5985,7 @@ export function WorkspaceShell() {
               : pendingCloseShown.kind === 'tab'
                 ? `${pendingCloseShown.busyCount} panel${pendingCloseShown.busyCount === 1 ? '' : 's'} in tab ${pendingCloseShown.label} ha${pendingCloseShown.busyCount === 1 ? 's' : 've'} a running process. Closing it now will terminate ${pendingCloseShown.busyCount === 1 ? 'it' : 'them'}.`
                 : pendingCloseShown.kind === 'batch-tab-close'
-                  ? `${pendingCloseShown.busyCount} panel${pendingCloseShown.busyCount === 1 ? '' : 's'} in the selected tabs ha${pendingCloseShown.busyCount === 1 ? 's' : 've'} a running process. Closing them now will terminate ${pendingCloseShown.busyCount === 1 ? 'it' : 'them'}.`
+                  ? `${pendingCloseShown.busyCount} panel${pendingCloseShown.busyCount === 1 ? '' : 's'} in the selected tabs ha${pendingCloseShown.busyCount === 1 ? 's' : 've'} a running process. Closing them now will terminate ${pendingCloseShown.busyCount === 1 ? 'it' : 'them'}.${pendingCloseShown.skippedPinned != null && pendingCloseShown.skippedPinned > 0 ? ` ${pendingCloseShown.skippedPinned} pinned tab${pendingCloseShown.skippedPinned === 1 ? ' was' : 's were'} skipped — unpin to close.` : ''}`
                   : `${pendingCloseShown.busyCount} panel${pendingCloseShown.busyCount === 1 ? '' : 's'} in the selected workspaces ha${pendingCloseShown.busyCount === 1 ? 's' : 've'} a running process. Closing them now will terminate ${pendingCloseShown.busyCount === 1 ? 'it' : 'them'}.`
           }
           confirmLabel="Close anyway"
@@ -6341,8 +6384,17 @@ export function WorkspaceShell() {
                   <button
                     className="menu-item danger"
                     role="menuitem"
-                    disabled={only}
-                    title={only ? 'A workspace keeps at least one terminal' : undefined}
+                    // Unclosable while pinned (#103, v2.3.0): pinned wins over
+                    // the last-tab rule — it is the stricter guard, and the
+                    // hint names the way out (unpin first).
+                    disabled={pinned || only}
+                    title={
+                      pinned
+                        ? 'Unpin the tab to close it'
+                        : only
+                          ? 'A workspace keeps at least one terminal'
+                          : undefined
+                    }
                     onClick={closeTabFromMenu}
                   >
                     <IconX />
@@ -6359,45 +6411,65 @@ export function WorkspaceShell() {
               resolves through the shared confirmation, Move to workspace
               swaps the menu for the workspace picker IN PLACE. Rename stays
               single-node by design (the #53 rule). */}
-          {showTabBatch && menuRender.workspaceId != null && (
-            <>
-              <button
-                className="menu-item"
-                role="menuitem"
-                // Sleep (v2.1.0 PO round 4, ref #162): Sleep IS Close — the
-                // selected tabs leave the bar like Close selected, their
-                // PTYs only stay suspended underneath. No flip, no Wake.
-                title="Suspends every terminal of the selected tabs and closes them like Close"
-                onClick={() => {
-                  const wsId = menu?.workspaceId
-                  if (wsId == null) return
-                  sleepTabsFromMenu(wsId, menuTabBatchIds ?? [])
-                }}
-              >
-                <IconMoonStars />
-                Sleep selected
-              </button>
-              <button
-                className="menu-item danger"
-                role="menuitem"
-                onClick={closeSelectedTabsFromMenu}
-              >
-                <IconX />
-                Close selected
-              </button>
-              <button
-                className="menu-item"
-                role="menuitem"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  openWorkspacePickerFromMenu()
-                }}
-              >
-                <IconFolder />
-                Move to workspace
-              </button>
-            </>
-          )}
+          {showTabBatch && menuRender.workspaceId != null &&
+            (() => {
+              // Unclosable batch (#103, v2.3.0): an ALL-PINNED selection has
+              // nothing the batch may close or sleep — both entries render
+              // disabled with the same hint the single-tab menu carries.
+              const batchWs = state.workspaces.find((w) => w.id === menuRender.workspaceId)
+              const batchAllPinned = (menuTabBatchIds ?? []).every(
+                (tid) => batchWs?.tabs?.find((t) => t.id === tid)?.pinned === true,
+              )
+              const batchHint = batchAllPinned
+                ? 'Unpin the tabs to close them'
+                : undefined
+              return (
+                <>
+                  <button
+                    className="menu-item"
+                    role="menuitem"
+                    // Sleep (v2.1.0 PO round 4, ref #162): Sleep IS Close — the
+                    // selected tabs leave the bar like Close selected, their
+                    // PTYs only stay suspended underneath. No flip, no Wake.
+                    disabled={batchAllPinned}
+                    title={
+                      batchAllPinned
+                        ? batchHint
+                        : 'Suspends every terminal of the selected tabs and closes them like Close'
+                    }
+                    onClick={() => {
+                      const wsId = menu?.workspaceId
+                      if (wsId == null) return
+                      sleepTabsFromMenu(wsId, menuTabBatchIds ?? [])
+                    }}
+                  >
+                    <IconMoonStars />
+                    Sleep selected
+                  </button>
+                  <button
+                    className="menu-item danger"
+                    role="menuitem"
+                    disabled={batchAllPinned}
+                    title={batchHint}
+                    onClick={closeSelectedTabsFromMenu}
+                  >
+                    <IconX />
+                    Close selected
+                  </button>
+                  <button
+                    className="menu-item"
+                    role="menuitem"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      openWorkspacePickerFromMenu()
+                    }}
+                  >
+                    <IconFolder />
+                    Move to workspace
+                  </button>
+                </>
+              )
+            })()}
           {/* Batch selection menu (#53): opened from a row that belongs to a
               multi-selection. One set of actions for EVERY selected node —
               Move to group…, Pin all/Unpin all, Sleep all (v2.1.0 PO round 4,

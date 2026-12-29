@@ -1602,13 +1602,26 @@ body.is-dragging * {
   transform-origin: top left;
 }
 
-/* Pin glyph on a pinned terminal tab (#37 follow-up) — sits before the
-   name, same accent color as the workspace-row pin. */
-.tab-pin {
-  width: 11px;
-  height: 11px;
+/* Pinned tab's trailing indicator (#102/#103, v2.3.0): the pin REPLACES the
+   close X — a NON-INTERACTIVE span (not a disabled button, no click
+   handler; unpin lives in the context menu), one pin per tab. The slot
+   keeps the X's exact geometry so the bar never moves on pin/unpin. Color
+   is the accent (the workspace-row pin's), tinted inline on a colored tab —
+   the indicator doubles as that tab's color marker. */
+.tab-pin-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--close-size);
+  height: var(--close-size);
   color: var(--accent);
   flex-shrink: 0;
+  cursor: default;
+}
+
+.tab-pin-slot svg {
+  width: 11px;
+  height: 11px;
 }
 
 /* Unread badges (#56, v2.0.0): a small accent dot marking unread agent
