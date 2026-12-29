@@ -44,12 +44,22 @@ import {
   IconArrowLeft,
   IconArrowRight,
   IconBell,
+  IconBrandGithub,
+  IconClipboard,
   IconColumns,
   IconCommand,
+  IconCopy,
+  IconFolder,
+  IconGitBranch,
+  IconHistory,
+  IconKeyboard,
+  IconLayoutNavbar,
   IconLayoutRows,
   IconSettings,
   IconSquarePlus,
   IconTerminal2,
+  IconTypography,
+  IconWorld,
   IconX,
 } from '@tabler/icons-react'
 
@@ -365,3 +375,161 @@ export function findBindingConflict(
   })
   return found ?? null
 }
+
+// --- Menu-only actions (v2.3.0, stories #82–#84) ------------------------------
+//
+// The menus are the registry's THIRD consumer (the palette and the editor
+// were the first two). Beyond the 11 rebindable actions above, the menus
+// expose actions that are NOT rebindable chords: backfill entries from
+// v1.6.1–v2.2.0 (the per-tab shell picker, the sidebar switches, the Agents
+// View placement, the shortcut editor, the view-label rename), the terminal
+// clipboard entries the ☰ dropdown offers where the native Edit roles don't
+// run, and the Help links.
+//
+// THE CONTRACT: menu-only ids get descriptive defs here, in `MENU_ACTIONS` —
+// and NEVER enter `SHORTCUT_ACTIONS` or `DEFAULT_BINDINGS`. The Rust store
+// mirrors SHORTCUT_ACTIONS 1:1 (the parity contract at the top of this
+// file); growing that list is a backend change with CLI support, not a menu
+// entry. A menu-only action dispatches through the shell's
+// `dispatchMenuAction` switch (v2.3.0 plan decision 3), never through the
+// chord matcher — a rebind can never land on one.
+//
+// STANDING RULE #84 (structural): every MenuActionId must appear in the
+// menu map (`src/appMenus.ts`) at least once — the completeness const
+// THERE fails the build otherwise, exactly like the two guarantees above.
+
+export type MenuActionId =
+  // File ▸ "New tab in shell" — the per-tab shell picker (#78) as a menu
+  // entry; the pick's value rides the item, the spawn goes through addTab.
+  | 'new-tab-in-shell'
+  // View ▸ the sidebar switches (#41/#80, v1.6.0): display-only toggles
+  // applied through their settings keys.
+  | 'toggle-tab-branch'
+  | 'toggle-tab-folders'
+  // View ▸ Agents View placement (#152, v2.0.0): off/docked/separate.
+  | 'agents-view-placement'
+  // View ▸ the v2.2.0 shortcut editor (#176) as a deep link.
+  | 'open-shortcut-editor'
+  // View ▸ the switcher-label rename (B1) as a menu entry.
+  | 'customize-view-labels'
+  // Edit ▸ the terminal clipboard entries the ☰ dropdown offers on
+  // Windows/Linux (plan decision 4): the focused panel's own copy/paste
+  // paths. macOS runs the native Edit roles instead.
+  | 'terminal-copy'
+  | 'terminal-paste'
+  // Help ▸ links (the opener plugin; the URLs are injected as data).
+  | 'open-website'
+  | 'open-repo'
+  | 'open-changelog'
+
+// The menu section a menu-only action lives in — descriptive data only (the
+// section map itself is appMenus.ts's).
+export type MenuSectionName = 'File' | 'Edit' | 'View' | 'Help'
+
+export type MenuActionDef = {
+  id: MenuActionId
+  label: string
+  keywords: ReadonlyArray<string>
+  group: MenuSectionName
+  icon: TablerIcon
+}
+
+/// The menu-only defs, in menu-section order (File → Edit → View → Help).
+/// Nothing here is rebindable; nothing here reaches the chord matcher.
+export const MENU_ACTIONS: ReadonlyArray<MenuActionDef> = [
+  {
+    id: 'new-tab-in-shell',
+    label: 'New tab in shell',
+    keywords: ['shell', 'spawn', 'terminal', 'tab'],
+    group: 'File',
+    icon: IconTerminal2,
+  },
+  {
+    id: 'terminal-copy',
+    label: 'Copy',
+    keywords: ['copy', 'clipboard', 'selection', 'terminal'],
+    group: 'Edit',
+    icon: IconCopy,
+  },
+  {
+    id: 'terminal-paste',
+    label: 'Paste',
+    keywords: ['paste', 'clipboard', 'terminal'],
+    group: 'Edit',
+    icon: IconClipboard,
+  },
+  {
+    id: 'toggle-tab-branch',
+    label: 'Show git branches on tabs',
+    keywords: ['branch', 'git', 'tabs', 'labels'],
+    group: 'View',
+    icon: IconGitBranch,
+  },
+  {
+    id: 'toggle-tab-folders',
+    label: 'Show folder lines on tabs',
+    keywords: ['folder', 'directory', 'tabs', 'labels'],
+    group: 'View',
+    icon: IconFolder,
+  },
+  {
+    id: 'agents-view-placement',
+    label: 'Agents View placement',
+    keywords: ['agents', 'view', 'placement', 'dock', 'sidebar'],
+    group: 'View',
+    icon: IconLayoutNavbar,
+  },
+  {
+    id: 'open-shortcut-editor',
+    label: 'Shortcut editor',
+    keywords: ['shortcuts', 'rebind', 'keyboard', 'editor'],
+    group: 'View',
+    icon: IconKeyboard,
+  },
+  {
+    id: 'customize-view-labels',
+    label: 'Customize view labels',
+    keywords: ['labels', 'rename', 'views', 'local', 'agents'],
+    group: 'View',
+    icon: IconTypography,
+  },
+  {
+    id: 'open-website',
+    label: 'Website',
+    keywords: ['website', 'home', 'landing'],
+    group: 'Help',
+    icon: IconWorld,
+  },
+  {
+    id: 'open-repo',
+    label: 'GitHub repository',
+    keywords: ['github', 'source', 'code', 'repository'],
+    group: 'Help',
+    icon: IconBrandGithub,
+  },
+  {
+    id: 'open-changelog',
+    label: 'Changelog',
+    keywords: ['changelog', 'releases', 'versions'],
+    group: 'Help',
+    icon: IconHistory,
+  },
+]
+
+// Compile-time guarantee (the MENU_ACTIONS twin of
+// REGISTRY_COVERS_EVERY_ACTION): a MenuActionId without a def row above
+// stops compiling here.
+type MenuRegistryIds = (typeof MENU_ACTIONS)[number]['id']
+type MenuRegistryCoversEveryAction = MenuActionId extends MenuRegistryIds
+  ? true
+  : false
+export const MENU_REGISTRY_COVERS_EVERY_ACTION: MenuRegistryCoversEveryAction =
+  true
+
+/// Every action id the app knows — the 11 rebindable ones plus every
+/// menu-only id. The menu map's completeness checks (appMenus.ts, the #84
+/// standing rule) walk exactly this list.
+export const ALL_ACTION_IDS: ReadonlyArray<ActionId | MenuActionId> = [
+  ...REGISTRY.map((d) => d.id),
+  ...MENU_ACTIONS.map((d) => d.id),
+]
