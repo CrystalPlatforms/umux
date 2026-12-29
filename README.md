@@ -28,6 +28,8 @@ umux watches the terminal byte stream for the completion signals emitted by AI C
 - **In-app updates** — umux checks quietly on startup and via **Settings → App updates → Check for updates**. When a new release is found, one click downloads, applies, and relaunches. Updates come from GitHub Releases only and are signature-verified — a tampered or unsigned bundle is rejected.
 - **Keyboard-first** — switch workspaces, split/close panels, and more without leaving the keyboard.
 - **Command palette & shortcut rebinding (v2.2.0)** — `Ctrl+Shift+P` opens a searchable palette that lists and runs every app action; rebind any shortcut in **Settings → Shortcuts** (terminal-safe chord families, conflicts blocked with a warning, per-action reset) or from the CLI. See [Command palette & keyboard shortcuts](#command-palette--keyboard-shortcuts-v220).
+- **Menus (v2.3.0)** — every app action in one place: a native **menu bar** on macOS (File / Edit / View / Help) and a **☰ menu** beside the sidebar header on Windows/Linux, with shortcut lines that follow your rebinding. See [Menus](#menus-v230).
+- **Pinned tabs (v2.3.0)** — pin a tab and it leads the tab bar, unclosable until you unpin it: the pin replaces the close button, batch close spares it, and the pinned-first order survives drags and restarts. See [Pinned tabs](#pinned-tabs-v230).
 - **umux Terminal (v1.9.0)** — the same workspaces, tabs, and unlimited panes as a **full-screen terminal UI**: `umux --term` runs umux inside any terminal, over SSH, or headless, with full mouse support (buttons, context menus, drag-resize), the same agent statuses, and Core attach. See [umux Terminal](#umux-terminal-v190).
 
 ---
@@ -749,6 +751,41 @@ umux settings set shortcut-split-vertical default --desk          # back to the 
 ### Boundaries
 
 The palette launches the app's registered actions and reads your effective bindings — it adds no new commands and does no theming. The editor accepts only the chord families above; arbitrary chords such as plain `Ctrl+K` are out by design, for the terminal's sake.
+
+---
+
+## Menus (v2.3.0)
+
+Every app action lives in one menu, rendered per platform:
+
+- **macOS** — a native **menu bar**: **File / Edit / View / Help** under the app menu (umux). The Edit section carries the system roles — **Undo, Redo, Cut, Copy, Paste, Select All** — which route into the focused panel, so they work on real terminal text. The app menu itself holds About, Hide and Quit.
+- **Windows / Linux** — no native bar; instead a **☰ button in the sidebar header** (beside the notification-mute and Settings buttons) opens the menu as one dropdown with the same sections. Its Edit section carries **Copy / Paste** acting on the focused panel, through the same clipboard paths the terminal surface already uses — `Ctrl+Shift+C` / `Ctrl+Shift+V` keep working as always.
+
+### What the menus list
+
+Everything the command palette lists — the menus are the same map of the app:
+
+- **File** — new workspace, new terminal tab, **New tab in shell** (a submenu of every shell umux detected on your machine), split panel horizontally / vertically, toggle pane zoom, close panel.
+- **Edit** — the per-platform clipboard entries above.
+- **View** — the sidebar switches (**tab branch labels**, **tab folders** — with checkmarks tracking the live settings), **Agents View placement** (Off / Docked / Separate), next / previous workspace, jump-to-unread, the command palette, **Shortcuts** (opens Settings → Shortcuts), the switcher-labels editor, and Settings.
+- **Help** — the website, the GitHub repo, the changelog.
+
+### Shortcut lines follow your rebinding
+
+Menu shortcut lines are drawn from your **effective bindings**: rebind an action in **Settings → Shortcuts** (or `umux settings set shortcut-…`) and the menus update immediately — the native labels on macOS, the right-hand column in the dropdown — no restart.
+
+In the dropdown, **Esc** closes (an open submenu first), a click outside closes, **ArrowUp / ArrowDown** walk the items and **Enter** runs the focused one; submenus (shells, Agents View placement) open as flyouts. On macOS the bar behaves like any native menu.
+
+---
+
+## Pinned tabs (v2.3.0)
+
+Right-click a tab and choose **Pin tab** (**Unpin tab** reverses it):
+
+- **The pin replaces the close button.** A pinned tab shows the pin glyph where the X used to be — a plain indicator, not a button: clicking it does nothing. Unpinning brings the X back. On a colored tab the pin takes the tint the color dot carried, and the dot still renders on unpinned colored tabs only.
+- **Pinned tabs are unclosable until unpinned.** *Close tab* is disabled while pinned (*Unpin the tab to close it*), and batch **Close selected** / **Sleep selected** skip pinned tabs — a mixed selection closes only the unpinned ones, and the confirmation names how many were spared. Closing a whole workspace with pinned tabs inside still closes them, as before.
+- **Pinned tabs stay at the front.** Drag an unpinned tab above the pinned block and it lands right below it; drag a pinned one down and it snaps back into the block. The bar reads pinned-first after a restart too — the saved order is never rewritten, the display sorts.
+- **Scripting: close unchanged, reorder zoned.** The CLI's `tabs close` still closes a pinned tab deliberately (the unclosable rule guards the UI against accidents), and `tabs reorder` respects the pinned-first zones exactly like a drag in the app.
 
 ---
 
