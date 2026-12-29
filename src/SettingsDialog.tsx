@@ -286,6 +286,7 @@ export function SettingsDialog({
   onExportFile,
   exportStatus = null,
   closing = false,
+  initialView = 'main',
 }: {
   settings: Settings
   onChange: (patch: Partial<Settings>) => void
@@ -391,15 +392,29 @@ export function SettingsDialog({
   // The parent's popPresence exit window (v2.1.0 UX polish): true while the
   // dialog plays its `.is-closing` animation before the parent unmounts it.
   closing?: boolean
+  // The menus' deep link (v2.3.0, plan F2): which sub-view the dialog opens
+  // at — 'shortcuts' is the shortcut editor's menu entry. The dialog mounts
+  // fresh on every open (WorkspaceShell renders it conditionally), so the
+  // initializer reads the prop once per open; every default path passes
+  // nothing and lands on 'main' as before.
+  initialView?:
+    | 'main'
+    | 'storestation'
+    | 'core'
+    | 'core-lid-help'
+    | 'reset'
+    | 'livebar'
+    | 'accent'
+    | 'shortcuts'
 }) {
   // The sub-views (2026-10-02 rework, Adam): 'main' is the regular settings
   // page; 'storestation', 'core', 'livebar', 'accent', 'shortcuts' and
   // 'reset' are the dedicated screens the entry buttons open — each
   // REPLACES the whole settings page. Local presentational state only —
   // WorkspaceShell renders this dialog conditionally, so every fresh open
-  // starts on 'main'.
+  // starts on `initialView` ('main' unless a menu deep link says otherwise).
   const [view, setView] =
-    useState<'main' | 'storestation' | 'core' | 'core-lid-help' | 'reset' | 'livebar' | 'accent' | 'shortcuts'>('main')
+    useState<'main' | 'storestation' | 'core' | 'core-lid-help' | 'reset' | 'livebar' | 'accent' | 'shortcuts'>(initialView)
 
   // The shortcut editor (v2.2.0, #176): the action currently in CAPTURE
   // mode ("press the new shortcut…") and the last capture refusal. One

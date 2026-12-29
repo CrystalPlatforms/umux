@@ -102,7 +102,7 @@ import {
 } from './dragInsertion'
 import { boxes, leafIds, type LayoutNode, type Orientation, type Container } from './PaneLayout'
 import { matchShortcut, activeTagOf } from './shortcuts'
-import { effectiveBindings } from './actionRegistry'
+import { effectiveBindings, type MenuActionId } from './actionRegistry'
 import { CommandPaletteDialog } from './CommandPaletteDialog'
 import {
   toggleInSelection,
@@ -141,7 +141,7 @@ import { aiCliNameOf } from './aiCli'
 import { SettingsDialog } from './SettingsDialog'
 import { CloseConfirmDialog } from './CloseConfirmDialog'
 import { WhatsNewDialog } from './WhatsNewDialog'
-import { checkWhatsNew, WHATS_NEW_STORAGE_KEY, type WhatsNewCheck } from './whatsNew'
+import { checkWhatsNew, WHATS_NEW_LINKS, WHATS_NEW_STORAGE_KEY, type WhatsNewCheck } from './whatsNew'
 import {
   ImportWizard,
   cmuxImportSource,
@@ -150,7 +150,7 @@ import {
 } from './ImportWizardDialog'
 import { scopeWorkspaceState, type TransferSourceState } from './transferWizard'
 import type { ImportPreview, ImportPreviewGroup } from './importWizard'
-import { coerceSettings, defaultSettings, type Settings } from './settings'
+import { applySettingByKey, coerceSettings, defaultSettings, type Settings } from './settings'
 // #139 (v2.1.0): the accent setting paints the root custom properties.
 import { applyAccentVars } from './accent'
 import { applyBgVars } from './appBg'
@@ -1429,6 +1429,19 @@ export function WorkspaceShell() {
     if (settings.agentsViewPlacement !== 'separate') setSidebarView('local')
   }, [settings.agentsViewPlacement])
   const [settingsOpen, setSettingsOpen] = useState(false)
+  // The menus' deep link (v2.3.0, plan F2): which sub-view the dialog opens
+  // at. Every open goes through openSettings (the keyboard path and the
+  // header button pass no argument — 'main', exactly as before) and every
+  // close resets it, so a deep link can never leak into the next open.
+  const [settingsInitialView, setSettingsInitialView] = useState<'main' | 'shortcuts'>('main')
+  const openSettings = (view: 'main' | 'shortcuts' = 'main') => {
+    setSettingsInitialView(view)
+    setSettingsOpen(true)
+  }
+  const closeSettings = () => {
+    setSettingsInitialView('main')
+    setSettingsOpen(false)
+  }
   // The Settings dialog plays its exit animation through the popPresence
   // hold (v2.1.0 UX polish); the flag rides the `closing` prop.
   const settingsPop = usePopPresence(settingsOpen)
@@ -2087,7 +2100,7 @@ export function WorkspaceShell() {
     invoke<{ config: string | null; session: string | null }>('read_cmux_import_sources')
   const applyWizardState = (planned: WorkspaceState) => {
     persist(planned)
-    setSettingsOpen(false)
+    closeSettings()
   }
 
   // --- Desktop↔Terminal transfer wizard (#80 UI, REWORKED 2026-11-22) --------
@@ -2170,7 +2183,7 @@ export function WorkspaceShell() {
       }
       await invoke('workspaces_transfer_export', { planned })
       // Export is done: the result lands in umux Terminal, not the sidebar.
-      setSettingsOpen(false)
+      closeSettings()
     },
     onClose: () => setWizardOpen(false),
   })
@@ -2573,6 +2586,105 @@ export function WorkspaceShell() {
       }
     }
   }
+
+  // --- The menus' execution seam (v2.3.0, plan F2 / decision 3) --------------
+  //
+  // ONE execution path, two dispatchers: the 11 rebindable actions keep
+  // dispatching through dispatchShortcut above (the menus pass their ids
+  // straight through — the same cases the keyboard runs), and the MENU-ONLY
+  // ids land here, on the seams that already exist. Nothing new is invented:
+  //   - the settings toggles and the Agents View placement apply through
+  //     applySettingByKey — the ONE mapping the CLI and the gateway share —
+  //     so every surface stays in sync for free;
+  //   - the shortcut editor opens the Settings dialog at its 'shortcuts'
+  //     view (the initialView prop seam);
+  //   - the view-label entry starts the SAME in-place rename the switcher
+  //     tabs already offer (the labels' only control lives in the sidebar —
+  //     placement 'off' renders no label control, so it falls back to the
+  //     Settings dialog's main view);
+  //   - a shell pick spawns through addTabInShell, the exact path the
+  //     tab-bar arrow dropdown uses (same inheritCwd discipline);
+  //   - the terminal clipboard entries ADDRESS the focused panel over a
+  //     window CustomEvent — the panel's own surface runs its existing
+  //     copy/paste paths (the listener is TerminalSurface's);
+  //   - the Help links open through the opener plugin.
+  const dispatchMenuAction = (id: MenuActionId, value?: string) => {
+    switch (id) {
+      case 'new-tab-in-shell': {
+        const activeId = state.activeId
+        if (activeId == null || value == null || value === '') break
+        addTabInShell(activeId, value)
+        break
+      }
+      case 'toggle-tab-branch':
+      case 'toggle-tab-folders': {
+        const key = id === 'toggle-tab-branch' ? 'show-tab-branch' : 'show-tab-folders'
+        const current =
+          id === 'toggle-tab-branch'
+            ? settingsRef.current.showTabBranch
+            : settingsRef.current.showTabFolders
+        const outcome = applySettingByKey(key, current ? 'false' : 'true', settingsRef.current)
+        if (outcome.ok) applySettings(outcome.patch)
+        break
+      }
+      case 'agents-view-placement': {
+        if (value !== 'off' && value !== 'docked' && value !== 'separate') break
+        const outcome = applySettingByKey(
+          'agents-view-placement',
+          value,
+          settingsRef.current,
+        )
+        if (outcome.ok) applySettings(outcome.patch)
+        break
+      }
+      case 'open-shortcut-editor':
+        openSettings('shortcuts')
+        break
+      case 'customize-view-labels': {
+        // The rename control follows the placement (#152): separate renders
+        // the switcher tabs (rename the one on screen), docked renders the
+        // Local header, off renders neither.
+        const placement = settingsRef.current.agentsViewPlacement
+        if (placement === 'separate') startSwitcherRename(sidebarView === 'agents' ? 'agents' : 'local')
+        else if (placement === 'docked') startSwitcherRename('local')
+        else openSettings('main')
+        break
+      }
+      case 'terminal-copy':
+      case 'terminal-paste': {
+        const activeId = stateRef.current.activeId
+        const panelId = activeId != null ? activePanelOf(stateRef.current, activeId) : null
+        if (panelId == null) break
+        window.dispatchEvent(
+          new CustomEvent('umux:menu-clipboard', {
+            detail: { panelId, action: id === 'terminal-copy' ? 'copy' : 'paste' },
+          }),
+        )
+        break
+      }
+      case 'open-website':
+      case 'open-repo':
+      case 'open-changelog': {
+        const url =
+          value ??
+          (id === 'open-website'
+            ? WHATS_NEW_LINKS.website
+            : id === 'open-repo'
+              ? WHATS_NEW_LINKS.github
+              : WHATS_NEW_LINKS.changelog)
+        if (url === '') break
+        void openUrl(url).catch((err: unknown) =>
+          console.error('open link failed:', err),
+        )
+        break
+      }
+    }
+  }
+  // Ref mirror for mount-time listeners (the native menu bar registers its
+  // click handlers ONCE at startup — the F3 builder reads through this at
+  // click time, the same discipline as jumpToPanelRef/stateRef above).
+  const dispatchMenuActionRef = useRef(dispatchMenuAction)
+  dispatchMenuActionRef.current = dispatchMenuAction
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -4338,7 +4450,7 @@ export function WorkspaceShell() {
                 className="icon-btn"
                 aria-label="Settings"
                 title="Settings"
-                onClick={() => setSettingsOpen(true)}
+                onClick={() => openSettings()}
               >
                 <IconSettings />
               </button>
@@ -5632,7 +5744,8 @@ export function WorkspaceShell() {
           closing={settingsPop.closing}
           settings={settings}
           onChange={applySettings}
-          onClose={() => setSettingsOpen(false)}
+          onClose={closeSettings}
+          initialView={settingsInitialView}
           onOpenSettingsFile={openSettingsFile}
           onImportWizard={() => {
             setWizardKind('cmux')
