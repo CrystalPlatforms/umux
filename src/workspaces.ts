@@ -1352,11 +1352,53 @@ export function batchDeleteWorkspaceCount(
   return doomed.size
 }
 
+/// The tab bar's RENDER order (#104): pinned tabs first, user order kept
+/// within each zone. A STABLE partition (filter preserves relative order),
+/// so the list never jumps within a zone — and a store whose pinned flags
+/// arrive out of order (an import, a hand edit) displays pinned-first
+/// without rewriting the saved order. Pure: the input array is never
+/// mutated; callers render the copy, the model keeps its own order.
+export function sortTabsPinnedFirst(tabs: readonly Tab[]): Tab[] {
+  const pinned = tabs.filter((t) => t.pinned === true)
+  const rest = tabs.filter((t) => t.pinned !== true)
+  return [...pinned, ...rest]
+}
+
+/// The pinned-zone clamp behind moveTab/moveTabGroup (#104): `index` is an
+/// insertion index into `rest` (the list AFTER the moved tabs are removed —
+/// moveTab's splice-out-then-insert contract). The zones are enforced for
+/// EVERY caller (the setTabPinned move-on-pin precedent — the invariant is
+/// the model's, not the UI's):
+///   - a PINNED mover cannot land in the unpinned zone: the index clamps to
+///     the end of the pinned block;
+///   - an UNPINNED mover cannot land before the block: it lands right after
+///     it;
+///   - a MIXED batch lands as ONE contiguous block right after the pinned
+///     block (ordered pinned-first inside by the caller) — the block forms
+///     the zone boundary itself.
+function clampToZones(
+  rest: readonly Tab[],
+  moving: readonly Tab[],
+  index: number,
+): number {
+  const clamped = Math.max(0, Math.min(index, rest.length))
+  const pinnedCount = rest.filter((t) => t.pinned === true).length
+  const anyPinned = moving.some((t) => t.pinned === true)
+  if (!anyPinned) return Math.max(pinnedCount, clamped)
+  const anyUnpinned = moving.some((t) => t.pinned !== true)
+  if (anyUnpinned) return Math.max(pinnedCount, clamped)
+  // All-pinned: free to reorder WITHIN the block, never past its end.
+  return Math.min(pinnedCount, clamped)
+}
+
 /// Reorder workspace `id`'s tabs (#45): drag & drop inside ONE workspace's
 /// tab bar (HITL: no cross-workspace drags). Splice the tab out, clamp the
 /// target index, splice it back. Everything hangs off
 /// the tab's ID (name, panels, pinned flag, the active-tab record), so only
-/// ORDER changes. No-op for unknown workspace/tab ids.
+/// ORDER changes. Since #104 the clamp also enforces the pinned zones (see
+/// clampToZones) — a pinned tab can never land in the unpinned zone and an
+/// unpinned tab dragged before the block lands right after it. No-op for
+/// unknown workspace/tab ids.
 export function moveTab(
   state: WorkspaceState,
   id: string,
@@ -1370,7 +1412,7 @@ export function moveTab(
   const next = [...ws.tabs]
   const [moved] = next.splice(fromIndex, 1)
   const clamped = Math.max(0, Math.min(newIndex, next.length))
-  next.splice(clamped, 0, moved)
+  next.splice(clampToZones(next, [moved], clamped), 0, moved)
   return {
     ...state,
     workspaces: state.workspaces.map((w) =>
@@ -1384,7 +1426,11 @@ export function moveTab(
 /// tabs are removed (moveTab's splice-out-then-insert contract, generalized
 /// to N tabs). The block keeps the tabs' current DISPLAY order, so a drag
 /// never scrambles the group's internal order no matter which member was
-/// grabbed. Unknown ids in `tabIds` are dropped; an empty selection is a
+/// grabbed. Since #104 a MIXED batch (pinned and unpinned members) keeps the
+/// block contiguous but orders pinned-first INSIDE it and lands right after
+/// the existing pinned block (clampToZones) — the invariant holds for every
+/// caller, and the render sort (sortTabsPinnedFirst) agrees with the model.
+/// Unknown ids in `tabIds` are dropped; an empty selection is a
 /// no-op. Everything hangs off the tab's ID (name, panels, pinned flag,
 /// shell, the active-tab record), so only ORDER changes — exactly as a
 /// single-tab move. No-op for an unknown workspace id.
@@ -1401,7 +1447,11 @@ export function moveTabGroup(
   if (moving.length === 0) return state
   const rest = ws.tabs.filter((t) => !selected.has(t.id))
   const clamped = Math.max(0, Math.min(newIndex, rest.length))
-  const tabs = [...rest.slice(0, clamped), ...moving, ...rest.slice(clamped)]
+  const mixed =
+    moving.some((t) => t.pinned === true) && moving.some((t) => t.pinned !== true)
+  const block = mixed ? sortTabsPinnedFirst(moving) : moving
+  const at = clampToZones(rest, moving, clamped)
+  const tabs = [...rest.slice(0, at), ...block, ...rest.slice(at)]
   return {
     ...state,
     workspaces: state.workspaces.map((w) =>

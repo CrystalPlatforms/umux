@@ -63,6 +63,7 @@ import {
   renameTab,
   setTabPinned,
   separateTab,
+  sortTabsPinnedFirst,
   activeTabOf,
   panelJumpActions,
   applyJumpActions,
@@ -1147,7 +1148,12 @@ export function WorkspaceShell() {
     const activateTab = (wsId: string, id: string, x: number, y: number): TabRegion[] => {
       const barEl = document.querySelector<HTMLElement>(`[data-testid="tab-bar-${wsId}"]`)
       const regions: TabRegion[] = measureTabRegions(wsId)
-      const tabs = stateRef.current.workspaces.find((w) => w.id === wsId)?.tabs ?? []
+      // The DISPLAY list (#104): the regions are measured off the rendered
+      // bar (pinned first), so the drag's labels and dead-id filter read the
+      // same order the user sees.
+      const tabs = sortTabsPinnedFirst(
+        stateRef.current.workspaces.find((w) => w.id === wsId)?.tabs ?? [],
+      )
       const idx = tabs.findIndex((t) => t.id === id)
       // A drag started on a SELECTED tab moves the WHOLE selection (#106);
       // anywhere else it is a solo drag. Dead ids are dropped so the group
@@ -1263,7 +1269,11 @@ export function WorkspaceShell() {
         } else {
           const drop = tabDropRef.current
           const ws = stateRef.current.workspaces.find((w) => w.id === d.wsId)
-          const tabs = ws?.tabs ?? []
+          // The DISPLAY list (#104): the drop decision and the regions speak
+          // display order (pinned first), so the sibling count must walk the
+          // same list the bar renders — the model's clampToZones then guards
+          // whatever lands where.
+          const tabs = sortTabsPinnedFirst(ws?.tabs ?? [])
           // The insertion index into the POST-REMOVAL list (#106): every
           // non-dragged tab sitting BEFORE the drop sibling counts. For a
           // solo drag this reproduces moveTab's old "aim one slot earlier on
@@ -5192,7 +5202,7 @@ export function WorkspaceShell() {
                   aria-label={`${ws.name} terminals`}
                   data-testid={`tab-bar-${ws.id}`}
                 >
-                  {(ws.tabs ?? []).map((tab, i) => {
+                  {(sortTabsPinnedFirst(ws.tabs ?? [])).map((tab, i) => {
                     const tabActive = tab.id === activeTab?.id
                     const only = (ws.tabs ?? []).length <= 1
                     const editing = editingTab?.wsId === ws.id && editingTab.tabId === tab.id
