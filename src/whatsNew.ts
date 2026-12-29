@@ -47,6 +47,10 @@ const RELEASE_NOTES: Record<string, string[]> = {
     'Command palette: press Ctrl+Shift+P (Cmd+Shift+P on macOS) to search and run any action from one place (#58).',
     'Shortcuts are now rebindable in Settings → Shortcuts, with a reset to defaults whenever you want them back (#59).',
   ],
+  '2.3.0': [
+    'Menus on every platform: macOS gains a native menu bar (File / Edit / View / Help) and Windows/Linux get a ☰ menu beside the sidebar header — every app action is reachable from them, with shortcut lines that follow your Settings → Shortcuts rebindings live (#82, #83, #84).',
+    'Pinned tabs, rebuilt: the pin replaces the close button and a pinned tab cannot be closed until you unpin it — the context menu and batch Close/Sleep included — and pinned tabs always stay at the front, through drags and restarts (#102, #103, #104).',
+  ],
 }
 
 export interface WhatsNewCheck {
